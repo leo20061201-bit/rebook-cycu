@@ -63,18 +63,18 @@ export function Navbar() {
         className="sticky top-0 z-40"
         style={{ background: "var(--bg)" }}
       >
-        <div className="mx-auto flex max-w-[1100px] items-center justify-between gap-3 px-4 py-3 sm:px-6">
+        <div className="mx-auto flex max-w-[1240px] items-center justify-between gap-2 px-3 py-3 sm:px-6">
           {/* ── Logo ── */}
           <Link href="/" className="flex items-center gap-2.5 group shrink-0">
             {/* 藍色圓形 RE: 標誌 */}
             <div
-              className="flex h-10 w-10 items-center justify-center rounded-full text-white font-display font-bold text-sm shadow-sm transition-transform group-hover:scale-105"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white font-display font-bold text-sm shadow-sm transition-transform group-hover:scale-105"
               style={{ background: "var(--primary)", fontFamily: "var(--font-display)" }}
             >
               RE:
             </div>
-            <div>
-              <div className="flex items-center gap-1.5">
+            <div className="shrink-0">
+              <div className="flex items-center gap-1.5 whitespace-nowrap">
                 <span
                   className="text-base font-extrabold tracking-tight sm:text-lg"
                   style={{ color: "var(--primary)", fontFamily: "var(--font-display)" }}
@@ -88,14 +88,14 @@ export function Navbar() {
                   ｜書適圈
                 </span>
               </div>
-              <p className="text-[11px]" style={{ color: "var(--text-sub)" }}>
+              <p className="text-[11px] whitespace-nowrap" style={{ color: "var(--text-sub)" }}>
                 中原大學校園二手書平台
               </p>
             </div>
           </Link>
 
           {/* ── Desktop nav ── */}
-          <nav aria-label="主導覽列" className="hidden items-center gap-1 md:flex">
+          <nav aria-label="主導覽列" className="hidden items-center gap-0.5 xl:gap-1 md:flex overflow-x-auto no-scrollbar py-0.5">
             {MAIN_NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const active =
@@ -106,7 +106,7 @@ export function Navbar() {
                 <Link
                   key={item.href}
                   href={item.href}
-                  className="relative flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm font-medium transition-all duration-150"
+                  className="relative flex shrink-0 items-center gap-1 xl:gap-1.5 rounded-full px-2 py-1 xl:px-3.5 xl:py-1.5 text-xs xl:text-sm font-medium whitespace-nowrap transition-all duration-150"
                   style={
                     active
                       ? {
@@ -129,11 +129,11 @@ export function Navbar() {
                     }
                   }}
                 >
-                  <Icon className="h-4 w-4" />
-                  <span>{item.label}</span>
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span className="whitespace-nowrap">{item.label}</span>
                   {item.href === "/transactions" && activeTxCount > 0 && (
                     <span
-                      className="ml-0.5 inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[11px] font-bold"
+                      className="ml-0.5 inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-1 text-[11px] font-bold"
                       style={
                         active
                           ? { background: "var(--amber)", color: "var(--amber-text)" }
@@ -149,24 +149,24 @@ export function Navbar() {
           </nav>
 
           {/* ── Right actions ── */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 lg:gap-2 shrink-0">
             {/* 永續（綠色） */}
             <Link
               href="/sustainability"
-              className="hidden items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition-all sm:inline-flex sm:text-sm"
+              className="hidden items-center gap-1.5 rounded-full border px-2.5 lg:px-3 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-all sm:inline-flex sm:text-sm"
               style={
                 pathname.startsWith("/sustainability")
                   ? { background: "#2e9d62", color: "#fff", borderColor: "#2e9d62" }
                   : { background: "#e1f5ea", color: "#2e7d52", borderColor: "#b6dfc8" }
               }
             >
-              <Leaf className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-              <span>永續</span>
+              <Leaf className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+              <span className="whitespace-nowrap">永續</span>
             </Link>
             {/* 註冊／登入 */}
             <Link
               href="/register"
-              className="flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition-all sm:text-sm"
+              className="flex items-center gap-1.5 rounded-full border px-2.5 lg:px-3 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-all sm:text-sm"
               style={
                 pathname.startsWith("/register")
                   ? { background: "var(--primary)", color: "#fff", borderColor: "var(--primary)" }
@@ -177,8 +177,8 @@ export function Navbar() {
                     }
               }
             >
-              <UserPlus className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-              <span>註冊／登入</span>
+              <UserPlus className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+              <span className="whitespace-nowrap">註冊／登入</span>
             </Link>
           </div>
         </div>

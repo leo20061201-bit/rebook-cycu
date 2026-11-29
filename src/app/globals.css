@@ -115,3 +115,12 @@ body {
   transform: translateY(-3px);
   box-shadow: 0 4px 20px -6px rgba(35,45,61,.28), 0 1px 2px rgba(35,45,61,.06);
 }
+
+/* 隱藏滾動條 */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
