@@ -1,0 +1,523 @@
+"use client";
+
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import {
+  INITIAL_BOOKS,
+  INITIAL_COLLECTION_IDS,
+  INITIAL_LISTINGS,
+  INITIAL_TRANSACTIONS,
+  INITIAL_USER_PROFILE,
+  INITIAL_WISHLIST,
+} from "@/data/mockCatalog";
+import {
+  BookCard,
+  BookCondition,
+  BookListing,
+  BookTransaction,
+  GradeLevel,
+  ListingMode,
+  MeetupLocation,
+  NotesLevel,
+  TransactionStatus,
+  UserProfile,
+  WishlistItem,
+} from "@/types/rebook";
+
+interface CreateBookingInput {
+  listing: BookListing;
+  book: BookCard;
+  selectedLocation: MeetupLocation;
+  selectedDate: string;
+  selectedTimeSlot: string;
+  buyerMessage?: string;
+}
+
+interface CreateListingInput {
+  existingBookId?: string;
+  title: string;
+  author: string;
+  isbn: string;
+  publisher: string;
+  edition: string;
+  publishYear: number;
+  collegeId: string;
+  departmentId: string;
+  grade: GradeLevel;
+  courseName: string;
+  instructor: string;
+  newBookPrice: number;
+  coverUrl?: string;
+  mode: ListingMode;
+  price: number;
+  condition: BookCondition;
+  notesLevel: NotesLevel;
+  bonusMaterials?: string;
+  meetupLocations: MeetupLocation[];
+  meetupDateRange: string;
+  meetupTimeSlots: string[];
+  note?: string;
+  isDemoAiRecognized?: boolean;
+}
+
+interface CreateWishlistInput {
+  title: string;
+  courseName: string;
+  departmentId: string;
+  grade: GradeLevel;
+  isbn?: string;
+  maxPrice?: number;
+  note?: string;
+}
+
+interface ToastMessage {
+  id: string;
+  text: string;
+  tone: "success" | "info" | "warning";
+}
+
+interface RebookState {
+  books: BookCard[];
+  listings: BookListing[];
+  collectionIds: string[];
+  transactions: BookTransaction[];
+  wishlist: WishlistItem[];
+  profile: UserProfile;
+}
+
+interface RebookContextValue extends RebookState {
+  hydrated: boolean;
+  toasts: ToastMessage[];
+  dismissToast: (id: string) => void;
+  pushToast: (text: string, tone?: ToastMessage["tone"]) => void;
+  toggleCollect: (bookId: string) => void;
+  createBooking: (input: CreateBookingInput) => BookTransaction;
+  advanceTransactionStatus: (txId: string, nextStatus: TransactionStatus) => void;
+  submitReview: (
+    txId: string,
+    fromRole: "buyer" | "seller",
+    rating: number,
+    comment: string
+  ) => void;
+  createListingWithBook: (input: CreateListingInput) => {
+    book: BookCard;
+    listing: BookListing;
+    matchedWishCount: number;
+  };
+  removeListing: (listingId: string) => void;
+  addWishlistItem: (input: CreateWishlistInput) => WishlistItem;
+  removeWishlistItem: (id: string) => void;
+  updateProfile: (patch: Partial<UserProfile>) => void;
+  resetDemoData: () => void;
+}
+
+const STORAGE_KEY = "rebook-cycu-prototype-v1";
+
+const DEFAULT_STATE: RebookState = {
+  books: INITIAL_BOOKS,
+  listings: INITIAL_LISTINGS,
+  collectionIds: INITIAL_COLLECTION_IDS,
+  transactions: INITIAL_TRANSACTIONS,
+  wishlist: INITIAL_WISHLIST,
+  profile: INITIAL_USER_PROFILE,
+};
+
+const RebookContext = createContext<RebookContextValue | null>(null);
+
+let storeSnapshot: RebookState = DEFAULT_STATE;
+let storeHydrated = false;
+const storeListeners = new Set<() => void>();
+
+function emitStoreChange() {
+  storeListeners.forEach((listener) => listener());
+}
+
+function updateStore(updater: (prev: RebookState) => RebookState) {
+  storeSnapshot = updater(storeSnapshot);
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(storeSnapshot));
+  } catch {
+    // Ignore quota errors (e.g. very large uploaded cover data URLs)
+  }
+  emitStoreChange();
+}
+
+function subscribeStore(listener: () => void) {
+  storeListeners.add(listener);
+  return () => {
+    storeListeners.delete(listener);
+  };
+}
+
+function getClientSnapshot() {
+  return storeSnapshot;
+}
+
+function getServerSnapshot() {
+  return DEFAULT_STATE;
+}
+
+function getHydratedClient() {
+  return storeHydrated;
+}
+
+function getHydratedServer() {
+  return false;
+}
+
+export function RebookProvider({ children }: { children: React.ReactNode }) {
+  const state = useSyncExternalStore(
+    subscribeStore,
+    getClientSnapshot,
+    getServerSnapshot
+  );
+  const hydrated = useSyncExternalStore(
+    subscribeStore,
+    getHydratedClient,
+    getHydratedServer
+  );
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  useEffect(() => {
+    if (storeHydrated) return;
+    try {
+      const raw = window.localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<RebookState>;
+        storeSnapshot = {
+          books: parsed.books?.length ? parsed.books : INITIAL_BOOKS,
+          listings: parsed.listings?.length ? parsed.listings : INITIAL_LISTINGS,
+          collectionIds: parsed.collectionIds ?? INITIAL_COLLECTION_IDS,
+          transactions: parsed.transactions ?? INITIAL_TRANSACTIONS,
+          wishlist: parsed.wishlist ?? INITIAL_WISHLIST,
+          profile: parsed.profile ?? INITIAL_USER_PROFILE,
+        };
+      }
+    } catch {
+      // Fallback to default seed data if storage is unavailable
+    } finally {
+      storeHydrated = true;
+      emitStoreChange();
+    }
+  }, []);
+
+  const setState = useCallback(
+    (updater: (prev: RebookState) => RebookState) => {
+      updateStore(updater);
+    },
+    []
+  );
+
+  const dismissToast = (id: string) => {
+    setToasts((prev) => prev.filter((item) => item.id !== id));
+  };
+
+  const pushToast = (text: string, tone: ToastMessage["tone"] = "success") => {
+    const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setToasts((prev) => [...prev, { id, text, tone }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((item) => item.id !== id));
+    }, 4200);
+  };
+
+  const toggleCollect = (bookId: string) => {
+    const exists = state.collectionIds.includes(bookId);
+    setState((prev) => ({
+      ...prev,
+      collectionIds: exists
+        ? prev.collectionIds.filter((id) => id !== bookId)
+        : [...prev.collectionIds, bookId],
+    }));
+    pushToast(exists ? "已從我的收藏圖鑑移除" : "已收藏至我的書籍圖鑑！", "info");
+  };
+
+  const createBooking = (input: CreateBookingInput): BookTransaction => {
+    const today = new Date().toISOString().slice(0, 10);
+    const tx: BookTransaction = {
+      id: `tx-${Date.now().toString().slice(-6)}`,
+      listingId: input.listing.id,
+      bookId: input.book.id,
+      bookTitle: input.book.title,
+      catalogCode: input.book.catalogCode,
+      buyerId: state.profile.id,
+      buyerName: state.profile.nickname,
+      sellerId: input.listing.sellerId,
+      sellerName: input.listing.sellerName,
+      mode: input.listing.mode,
+      price: input.listing.price,
+      condition: input.listing.condition,
+      selectedLocation: input.selectedLocation,
+      selectedDate: input.selectedDate,
+      selectedTimeSlot: input.selectedTimeSlot,
+      buyerMessage: input.buyerMessage,
+      status: "等待賣家確認",
+      createdAt: today,
+      updatedAt: today,
+    };
+
+    setState((prev) => ({
+      ...prev,
+      transactions: [tx, ...prev.transactions],
+      collectionIds: prev.collectionIds.includes(input.book.id)
+        ? prev.collectionIds
+        : [...prev.collectionIds, input.book.id],
+    }));
+    pushToast(`已送出「${input.book.title}」面交預約！`);
+    return tx;
+  };
+
+  const advanceTransactionStatus = (txId: string, nextStatus: TransactionStatus) => {
+    const today = new Date().toISOString().slice(0, 10);
+    setState((prev) => {
+      const target = prev.transactions.find((t) => t.id === txId);
+      const wasCompleted = target?.status === "交易完成";
+      const wasCancelled = target?.status === "已取消";
+      const nextCompletedDelta = !wasCompleted && nextStatus === "交易完成" ? 1 : 0;
+      const nextCancelledDelta = !wasCancelled && nextStatus === "已取消" ? 1 : 0;
+
+      return {
+        ...prev,
+        transactions: prev.transactions.map((tx) =>
+          tx.id === txId ? { ...tx, status: nextStatus, updatedAt: today } : tx
+        ),
+        listings:
+          nextStatus === "交易完成" && target
+            ? prev.listings.map((l) =>
+                l.id === target.listingId ? { ...l, isAvailable: false } : l
+              )
+            : prev.listings,
+        profile: {
+          ...prev.profile,
+          completedTrades: prev.profile.completedTrades + nextCompletedDelta,
+          cancelledTrades: prev.profile.cancelledTrades + nextCancelledDelta,
+        },
+      };
+    });
+    pushToast(`交易狀態已更新為「${nextStatus}」`, "info");
+  };
+
+  const submitReview = (
+    txId: string,
+    fromRole: "buyer" | "seller",
+    rating: number,
+    comment: string
+  ) => {
+    const today = new Date().toISOString().slice(0, 10);
+    setState((prev) => ({
+      ...prev,
+      transactions: prev.transactions.map((tx) => {
+        if (tx.id !== txId) return tx;
+        const review = { fromRole, rating, comment, createdAt: today };
+        return fromRole === "buyer"
+          ? { ...tx, buyerReview: review }
+          : { ...tx, sellerReview: review };
+      }),
+    }));
+    pushToast("已送出雙方評價，感謝維護校園交易信用！");
+  };
+
+  const createListingWithBook = (input: CreateListingInput) => {
+    const today = new Date().toISOString().slice(0, 10);
+    const matchedExisting =
+      (input.existingBookId &&
+        state.books.find((b) => b.id === input.existingBookId)) ||
+      state.books.find(
+        (b) =>
+          b.isbn.replace(/-/g, "") === input.isbn.replace(/-/g, "") ||
+          b.title.trim() === input.title.trim()
+      );
+
+    const book: BookCard =
+      matchedExisting ??
+      {
+        id: `book-custom-${Date.now().toString().slice(-6)}`,
+        catalogCode: `CYCU-${input.departmentId.toUpperCase()}-${Math.floor(
+          100 + Math.random() * 899
+        )}`,
+        title: input.title,
+        author: input.author,
+        isbn: input.isbn,
+        publisher: input.publisher,
+        edition: input.edition,
+        publishYear: input.publishYear,
+        collegeId: input.collegeId,
+        departmentId: input.departmentId,
+        grade: input.grade,
+        courseName: input.courseName,
+        instructor: input.instructor,
+        coverUrl: input.coverUrl,
+        coverPalette: {
+          bgFrom: "#2B7FA3",
+          bgTo: "#0EA5E9",
+          badge: input.mode === "免費捐贈" ? "循環贈書" : "新上架書籍",
+        },
+        newBookPrice: input.newBookPrice,
+        libraryHolding: {
+          branch: "中原大學 張靜愚紀念圖書館",
+          callNumber: "待館藏比對（示範資料）",
+          totalCopies: 1,
+          availableCopies: 1,
+          statusText: "示範模擬資料（尚未串接圖書館）",
+          locationNote: "待與校方館藏系統同步",
+        },
+        tags: [input.grade, input.mode === "免費捐贈" ? "愛心捐贈" : "校友流轉"],
+      };
+
+    const listing: BookListing = {
+      id: `list-${Date.now().toString().slice(-6)}`,
+      bookId: book.id,
+      sellerId: state.profile.id,
+      sellerName: state.profile.nickname,
+      sellerDepartment: state.profile.studentLabel,
+      sellerAvatarColor: "#2B7FA3",
+      sellerRating: state.profile.rating,
+      sellerCompletedCount: state.profile.completedTrades,
+      mode: input.mode,
+      price: input.mode === "免費捐贈" ? 0 : input.price,
+      condition: input.condition,
+      notesLevel: input.notesLevel,
+      bonusMaterials: input.bonusMaterials,
+      meetupLocations: input.meetupLocations,
+      meetupDateRange: input.meetupDateRange,
+      meetupTimeSlots: input.meetupTimeSlots,
+      note: input.note,
+      createdAt: today,
+      isAvailable: true,
+      isDemoAiRecognized: input.isDemoAiRecognized,
+    };
+
+    let matchedWishCount = 0;
+
+    setState((prev) => {
+      const updatedWishlist = prev.wishlist.map((w) => {
+        const isbnMatch =
+          w.isbn &&
+          book.isbn &&
+          w.isbn.replace(/-/g, "") === book.isbn.replace(/-/g, "");
+        const titleMatch =
+          book.title.includes(w.title) || w.title.includes(book.title);
+        if (isbnMatch || titleMatch) {
+          matchedWishCount += 1;
+          return { ...w, matchedListingId: listing.id };
+        }
+        return w;
+      });
+
+      return {
+        ...prev,
+        books: matchedExisting ? prev.books : [book, ...prev.books],
+        listings: [listing, ...prev.listings],
+        wishlist: updatedWishlist,
+      };
+    });
+
+    pushToast(
+      matchedWishCount > 0
+        ? `上架成功！已自動通知 ${matchedWishCount} 筆許願清單匹配`
+        : `「${book.title}」已成功上架至書籍圖鑑！`
+    );
+
+    return { book, listing, matchedWishCount };
+  };
+
+  const removeListing = (listingId: string) => {
+    setState((prev) => ({
+      ...prev,
+      listings: prev.listings.filter((l) => l.id !== listingId),
+    }));
+    pushToast("已下架該筆書籍刊登", "info");
+  };
+
+  const addWishlistItem = (input: CreateWishlistInput): WishlistItem => {
+    const today = new Date().toISOString().slice(0, 10);
+    const existingBook = state.books.find(
+      (b) =>
+        (input.isbn && b.isbn.replace(/-/g, "") === input.isbn.replace(/-/g, "")) ||
+        b.title.includes(input.title)
+    );
+    const matchedListing = existingBook
+      ? state.listings.find((l) => l.bookId === existingBook.id && l.isAvailable)
+      : undefined;
+
+    const item: WishlistItem = {
+      id: `wish-${Date.now().toString().slice(-6)}`,
+      ...input,
+      createdAt: today,
+      matchedListingId: matchedListing?.id,
+    };
+    setState((prev) => ({
+      ...prev,
+      wishlist: [item, ...prev.wishlist],
+    }));
+    pushToast(
+      matchedListing
+        ? "已加入許願清單，且目前已有校內賣家販售此書！"
+        : "已新增至書籍許願清單，上架時將通知您"
+    );
+    return item;
+  };
+
+  const removeWishlistItem = (id: string) => {
+    setState((prev) => ({
+      ...prev,
+      wishlist: prev.wishlist.filter((w) => w.id !== id),
+    }));
+    pushToast("已移除許願項目", "info");
+  };
+
+  const updateProfile = (patch: Partial<UserProfile>) => {
+    setState((prev) => ({
+      ...prev,
+      profile: { ...prev.profile, ...patch },
+    }));
+    pushToast("已更新個人資料");
+  };
+
+  const resetDemoData = () => {
+    setState(() => DEFAULT_STATE);
+    try {
+      window.localStorage.removeItem(STORAGE_KEY);
+    } catch {
+      // Ignore
+    }
+    pushToast("已重設為預設中原大學示範資料", "info");
+  };
+
+  return (
+    <RebookContext.Provider
+      value={{
+        ...state,
+        hydrated,
+        toasts,
+        dismissToast,
+        pushToast,
+        toggleCollect,
+        createBooking,
+        advanceTransactionStatus,
+        submitReview,
+        createListingWithBook,
+        removeListing,
+        addWishlistItem,
+        removeWishlistItem,
+        updateProfile,
+        resetDemoData,
+      }}
+    >
+      {children}
+    </RebookContext.Provider>
+  );
+}
+
+export function useRebook() {
+  const ctx = useContext(RebookContext);
+  if (!ctx) {
+    throw new Error("useRebook must be used inside RebookProvider");
+  }
+  return ctx;
+}

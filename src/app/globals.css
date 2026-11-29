@@ -1,0 +1,117 @@
+@import "tailwindcss";
+
+/* =============================================
+   RE:BOOK 設計系統 — 色彩 Token
+   ============================================= */
+:root {
+  /* 主色系 */
+  --primary:        #1e5bb8;
+  --primary-light:  #e7effb;
+  --primary-text:   #ffffff;
+
+  /* 頁面層次 */
+  --bg:             #fbfaf6;
+  --card:           #ffffff;
+  --border:         #e6e3d9;
+
+  /* 文字 */
+  --text-main:      #232d3d;
+  --text-sub:       #6e798a;
+
+  /* 狀態色 */
+  --success:        #2e9d62;
+  --success-bg:     #e1e9dd;
+  --success-text:   #4c6a47;
+  --amber:          #f2c14e;
+  --amber-text:     #3a2c00;
+  --coral:          #ec6a5a;
+  --error:          #d4675a;
+  --tip-bg:         #efe4d6;
+  --tip-text:       #7d5a35;
+
+  /* 深藍（年級按鈕選中） */
+  --grade-active:   #0f4c9a;
+
+  /* 舊相容 */
+  --background:     var(--bg);
+  --foreground:     var(--text-main);
+}
+
+/* 深色模式 */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --primary:       #8fb4ea;
+    --primary-light: #243349;
+    --primary-text:  #0f1722;
+    --bg:            #151c28;
+    --card:          #1d2736;
+    --border:        #2f3b4e;
+    --text-main:     #e8edf5;
+    --text-sub:      #9aa6b8;
+    --background:    var(--bg);
+    --foreground:    var(--text-main);
+  }
+}
+
+@theme inline {
+  --color-background:    var(--bg);
+  --color-foreground:    var(--text-main);
+  --color-primary:       var(--primary);
+  --color-primary-light: var(--primary-light);
+  --color-card:          var(--card);
+  --color-border:        var(--border);
+  --color-text-main:     var(--text-main);
+  --color-text-sub:      var(--text-sub);
+  --color-success:       var(--success);
+  --color-amber:         var(--amber);
+  --color-coral:         var(--coral);
+
+  /* 字體 */
+  --font-sans:    "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+  --font-display: "Bricolage Grotesque", "Noto Sans TC", system-ui, sans-serif;
+  --font-mono:    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+/* =============================================
+   Base
+   ============================================= */
+html {
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text-main);
+  font-family: var(--font-sans);
+}
+
+/* =============================================
+   書卡 3D Flip 工具類
+   ============================================= */
+.perspective-1000  { perspective: 1000px; }
+.preserve-3d       { transform-style: preserve-3d; }
+.backface-hidden   { backface-visibility: hidden; -webkit-backface-visibility: hidden; }
+.rotate-y-180      { transform: rotateY(180deg); }
+
+/* =============================================
+   書卡 — 未收藏「暗化」效果
+   ============================================= */
+.book-card-uncollected {
+  filter: saturate(0.55) brightness(0.92);
+  opacity: 0.82;
+  transition: filter 0.2s, opacity 0.2s, transform 0.2s, box-shadow 0.2s;
+}
+.book-card-uncollected:hover {
+  filter: saturate(1) brightness(1);
+  opacity: 1;
+}
+.book-card-collected {
+  transition: transform 0.2s, box-shadow 0.2s;
+}
+
+/* 卡片 hover 微上移 */
+.card-hover:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 4px 20px -6px rgba(35,45,61,.28), 0 1px 2px rgba(35,45,61,.06);
+}
