@@ -1,38 +1,48 @@
 "use client";
 
-import { Suspense, useState } from "react";
+import { Suspense, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
+  ArrowLeft,
   ArrowRight,
   Barcode,
+  BookOpen,
   Camera,
   CheckCircle2,
-  Cpu,
-  FileText,
+  GraduationCap,
   ImagePlus,
+  Keyboard,
   Loader2,
   MapPin,
+  PenLine,
+  Search,
   Sparkles,
-  Upload,
 } from "lucide-react";
-import { CYCU_COLLEGES, CYCU_DEPARTMENTS } from "@/data/mockCatalog";
-import { useRebook } from "@/context/RebookContext";
 import {
-  bookRecognitionService,
-  MOCK_RECOGNITION_PRESETS,
-} from "@/lib/services/bookRecognition";
+  CoverCandidate,
+  CoverPhotoRecognizer,
+} from "@/components/CoverPhotoRecognizer";
+import { CourseMultiSelector } from "@/components/CourseMultiSelector";
+import { IsbnBarcodeScanner } from "@/components/IsbnBarcodeScanner";
+import { useRebook } from "@/context/RebookContext";
+import { CYCU_DEPARTMENTS } from "@/data/mockCatalog";
+import {
+  getAllCourseOptions,
+  matchCoursesByTitle,
+  normalizeIsbn,
+} from "@/lib/isbn";
 import {
   BookCard,
   BookCondition,
+  BookLookupResponse,
+  CourseOption,
   GradeLevel,
   ListingMode,
   MeetupLocation,
   NotesLevel,
-  RecognitionCandidate,
 } from "@/types/rebook";
 
-const GRADES: GradeLevel[] = ["大一", "大二", "大三", "大四"];
 const CONDITIONS: BookCondition[] = ["全新", "近全新", "良好", "普通"];
 const NOTES_LEVELS: NotesLevel[] = [
   "無筆記無畫線",
@@ -55,22 +65,42 @@ const TIME_SLOTS = [
   "彈性私訊約時間",
 ];
 
-function SellPageForm({ prefilledBook }: { prefilledBook?: BookCard }) {
-  const { createListingWithBook, pushToast } = useRebook();
+const STEPS = [
+  { num: 1, label: "掃描 ISBN" },
+  { num: 2, label: "書目與課程" },
+  { num: 3, label: "書況與定價" },
+  { num: 4, label: "完成上架" },
+] as const;
 
-  const [inputMode, setInputMode] = useState<"photo" | "isbn">("photo");
-  const [isbnInput, setIsbnInput] = useState(
-    prefilledBook?.isbn ?? "9789863479123"
+function SellPageWizard({
+  prefilledBook,
+  prefilledCourseId,
+}: {
+  prefilledBook?: BookCard;
+  prefilledCourseId?: string;
+}) {
+  const { books, createListingWithBook, pushToast } = useRebook();
+  const allCourses = useMemo(() => getAllCourseOptions(), []);
+
+  const initialCourse = useMemo(
+    () =>
+      prefilledCourseId
+        ? allCourses.find((c) => c.id === prefilledCourseId)
+        : undefined,
+    [allCourses, prefilledCourseId]
   );
-  const [previewUrl, setPreviewUrl] = useState<string | undefined>(undefined);
-  const [uploadedFileName, setUploadedFileName] = useState<string>("");
 
-  const [isRecognizing, setIsRecognizing] = useState(false);
-  const [recognitionStep, setRecognitionStep] = useState<number>(0);
-  const [recognitionResult, setRecognitionResult] =
-    useState<RecognitionCandidate | null>(null);
+  // Step 1 ~ 4
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(prefilledBook ? 2 : 1);
+  const [scanTab, setScanTab] = useState<"camera" | "photo" | "manual">("camera");
+  const [isbnQuery, setIsbnQuery] = useState(prefilledBook?.isbn ?? "");
+  const [isLookingUp, setIsLookingUp] = useState(false);
+  const [lookupSource, setLookupSource] = useState<
+    BookLookupResponse["source"] | null
+  >(prefilledBook ? "catalog_db" : null);
+  const [lookupMessage, setLookupMessage] = useState<string>("");
 
-  // Editable Book Fields
+  // Step 2: 書目主檔（皆可手動微調）
   const [existingBookId, setExistingBookId] = useState<string | undefined>(
     prefilledBook?.id
   );
@@ -79,30 +109,49 @@ function SellPageForm({ prefilledBook }: { prefilledBook?: BookCard }) {
   const [isbn, setIsbn] = useState(prefilledBook?.isbn ?? "");
   const [publisher, setPublisher] = useState(prefilledBook?.publisher ?? "");
   const [edition, setEdition] = useState(prefilledBook?.edition ?? "第 1 版");
-  const [publishYear, setPublishYear] = useState(
-    prefilledBook?.publishYear ?? 2024
+  const [publishYear, setPublishYear] = useState<number>(
+    prefilledBook?.publishYear ?? new Date().getFullYear()
   );
-  const [collegeId, setCollegeId] = useState(
-    prefilledBook?.collegeId ?? "business"
+  const [coverUrl, setCoverUrl] = useState<string | undefined>(
+    prefilledBook?.coverUrl
   );
-  const [departmentId, setDepartmentId] = useState(
-    prefilledBook?.departmentId ?? "im"
-  );
-  const [grade, setGrade] = useState<GradeLevel>(prefilledBook?.grade ?? "大二");
-  const [courseName, setCourseName] = useState(prefilledBook?.courseName ?? "");
-  const [instructor, setInstructor] = useState(prefilledBook?.instructor ?? "");
-  const [newBookPrice, setNewBookPrice] = useState(
+  const [newBookPrice, setNewBookPrice] = useState<number>(
     prefilledBook?.newBookPrice ?? 680
   );
 
-  // Seller Listing & Meetup Fields
+  // Step 2: 系所與多課程歸類
+  const [departmentId, setDepartmentId] = useState<string>(
+    prefilledBook?.departmentId ?? initialCourse?.departmentId ?? "im"
+  );
+  const [grade, setGrade] = useState<GradeLevel>(
+    prefilledBook?.grade ?? initialCourse?.grade ?? "大二"
+  );
+  const [selectedCourseIds, setSelectedCourseIds] = useState<string[]>(
+    prefilledBook?.courseIds?.length
+      ? prefilledBook.courseIds
+      : initialCourse
+        ? [initialCourse.id]
+        : []
+  );
+  const [recommendedCourses, setRecommendedCourses] = useState<
+    BookLookupResponse["matchedCourses"]
+  >([]);
+  const [courseName, setCourseName] = useState(
+    prefilledBook?.courseName ?? initialCourse?.courseName ?? ""
+  );
+  const [instructor, setInstructor] = useState(
+    prefilledBook?.instructor ?? initialCourse?.professor ?? ""
+  );
+
+  // Step 3: 個別上架資訊（Listing）
   const [mode, setMode] = useState<ListingMode>("出售");
-  const [price, setPrice] = useState(
+  const [price, setPrice] = useState<number>(
     prefilledBook ? Math.round(prefilledBook.newBookPrice * 0.45) : 320
   );
   const [condition, setCondition] = useState<BookCondition>("近全新");
   const [notesLevel, setNotesLevel] = useState<NotesLevel>("少量重點畫線");
   const [bonusMaterials, setBonusMaterials] = useState("");
+  const [listingPhotos, setListingPhotos] = useState<string[]>([]);
   const [meetupLocations, setMeetupLocations] = useState<MeetupLocation[]>([
     "全人村",
     "教學大樓",
@@ -113,86 +162,208 @@ function SellPageForm({ prefilledBook }: { prefilledBook?: BookCard }) {
     "17:15 - 18:30",
   ]);
   const [note, setNote] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
+  // Step 4: 上架完成資訊
   const [publishedInfo, setPublishedInfo] = useState<{
     bookId: string;
     bookTitle: string;
     matchedWishCount: number;
+    courseCount: number;
   } | null>(null);
 
-  const applyCandidate = (candidate: RecognitionCandidate) => {
-    setRecognitionResult(candidate);
-    setExistingBookId(undefined);
-    setTitle(candidate.title);
-    setAuthor(candidate.author);
-    setIsbn(candidate.isbn);
-    setPublisher(candidate.publisher);
-    setEdition(candidate.edition);
-    setPublishYear(candidate.publishYear);
-    setCollegeId(candidate.suggestedCollegeId);
-    setDepartmentId(candidate.suggestedDepartmentId);
-    setGrade(candidate.suggestedGrade);
-    setCourseName(candidate.suggestedCourseName);
-    setInstructor(candidate.suggestedInstructor);
-    setNewBookPrice(candidate.newBookPrice);
-    setPrice(Math.round(candidate.newBookPrice * 0.45));
+  // 若尚無推薦課程，依目前書名動態做關鍵字推薦（衍生值，不寫回 state）
+  const effectiveRecommendedCourses = useMemo<
+    BookLookupResponse["matchedCourses"]
+  >(() => {
+    if (recommendedCourses.length > 0 || !title.trim()) return recommendedCourses;
+    return matchCoursesByTitle(title, allCourses, 4).map((c) => ({
+      ...c,
+      usageCount: 0,
+      matchReason: "keyword_match" as const,
+    }));
+  }, [title, allCourses, recommendedCourses]);
+
+  /** 若 ISBN 查無資料，套用封面辨識得到的候選書目／照片作為備援 */
+  const applyFallbackBook = (
+    fallback: { candidate?: CoverCandidate; photo?: string } | undefined
+  ) => {
+    if (!fallback) return false;
+    if (fallback.candidate) {
+      setTitle(fallback.candidate.title);
+      setAuthor(fallback.candidate.author);
+      setPublisher(fallback.candidate.publisher);
+      setPublishYear(fallback.candidate.publishYear);
+    }
+    const cover = fallback.candidate?.coverUrl || fallback.photo;
+    if (cover) setCoverUrl(cover);
+    return Boolean(fallback.candidate);
   };
 
-  const runSimulatedRecognition = async (
-    task: () => Promise<RecognitionCandidate | null>
-  ) => {
-    setIsRecognizing(true);
-    setRecognitionStep(1);
-    await new Promise((r) => setTimeout(r, 420));
-    setRecognitionStep(2);
-    await new Promise((r) => setTimeout(r, 480));
-    setRecognitionStep(3);
-    await new Promise((r) => setTimeout(r, 420));
-    const result = await task();
-    setIsRecognizing(false);
-    setRecognitionStep(0);
+  const handleCandidatePicked = (candidate: CoverCandidate, photo: string) => {
+    if (candidate.isbn13) {
+      // 有 ISBN：走瀑布流查詢以帶出圖鑑紀錄與中原課程歸類
+      void handleIsbnLookup(candidate.isbn13, { candidate, photo });
+      return;
+    }
+    setExistingBookId(undefined);
+    setIsbn("");
+    applyFallbackBook({ candidate, photo });
+    setRecommendedCourses([]);
+    setLookupSource(candidate.source);
+    setLookupMessage("已依封面辨識結果帶入書目（此書無 ISBN 資料，請確認或補齊）。");
+    setStep(2);
+  };
 
-    if (result) {
-      applyCandidate(result);
-      pushToast("已完成模擬書目辨識，請確認或調整帶入資料！", "info");
-    } else {
+  const handleManualWithPhoto = (photo: string, guessedTitle: string) => {
+    setExistingBookId(undefined);
+    if (photo) setCoverUrl(photo);
+    if (guessedTitle && !title) setTitle(guessedTitle);
+    setLookupSource("not_found");
+    setLookupMessage("已將照片設為封面，請手動補齊書目資訊。");
+    setStep(2);
+  };
+
+  const handleIsbnLookup = async (
+    rawIsbnInput: string,
+    fallback?: { candidate?: CoverCandidate; photo?: string }
+  ) => {
+    const norm = normalizeIsbn(rawIsbnInput);
+    if (!norm.valid || !norm.isbn13) {
       pushToast("請輸入有效的 10 碼或 13 碼 ISBN", "warning");
+      return;
+    }
+
+    const cleanIsbn13 = norm.isbn13;
+    setIsbnQuery(cleanIsbn13);
+    setIsLookingUp(true);
+    setLookupMessage("");
+
+    try {
+      // 先比對前端 RebookContext（含剛才本地新增的書籍）
+      const localFound = books.find((b) => {
+        const clean = b.isbn.replace(/[^0-9Xx]/g, "").toUpperCase();
+        return clean === cleanIsbn13 || (norm.isbn10 && clean === norm.isbn10);
+      });
+
+      const res = await fetch(
+        `/api/books/lookup?isbn=${encodeURIComponent(cleanIsbn13)}`
+      );
+      const data = (await res.json()) as BookLookupResponse;
+
+      if (localFound && (!data.found || data.source !== "catalog_db")) {
+        const linked = allCourses.filter((c) =>
+          localFound.courseIds?.includes(c.id)
+        );
+        setExistingBookId(localFound.id);
+        setTitle(localFound.title);
+        setAuthor(localFound.author);
+        setIsbn(cleanIsbn13);
+        setPublisher(localFound.publisher);
+        setEdition(localFound.edition);
+        setPublishYear(localFound.publishYear);
+        setCoverUrl(localFound.coverUrl || fallback?.candidate?.coverUrl || fallback?.photo);
+        setDepartmentId(localFound.departmentId);
+        setGrade(localFound.grade);
+        setCourseName(localFound.courseName);
+        setInstructor(localFound.instructor);
+        setNewBookPrice(localFound.newBookPrice);
+        setPrice(Math.round(localFound.newBookPrice * 0.45));
+        if (linked.length > 0) {
+          setSelectedCourseIds(linked.map((c) => c.id));
+          setRecommendedCourses(
+            linked.map((c) => ({
+              ...c,
+              usageCount: 1,
+              matchReason: "catalog_history",
+            }))
+          );
+        }
+        setLookupSource("catalog_db");
+        setLookupMessage("已從本站書本圖鑑自動帶入書目與先前歸類課程！");
+        pushToast("已命中本站書本圖鑑，自動帶入完整書目！", "success");
+        setStep(2);
+        return;
+      }
+
+      if (data.found && data.book) {
+        setExistingBookId(data.existingBookId);
+        setTitle(data.book.title);
+        setAuthor(data.book.author);
+        setIsbn(data.book.isbn13 || cleanIsbn13);
+        setPublisher(data.book.publisher);
+        setEdition(data.book.edition || "第 1 版");
+        setPublishYear(data.book.publishYear || new Date().getFullYear());
+        setCoverUrl(data.book.coverUrl || fallback?.candidate?.coverUrl || fallback?.photo);
+        setLookupSource(data.source);
+
+        if (data.matchedCourses.length > 0) {
+          setRecommendedCourses(data.matchedCourses);
+          // 若為圖鑑歷史紀錄，自動預選高熱度課程
+          const historyCourses = data.matchedCourses.filter(
+            (c) => c.matchReason === "catalog_history"
+          );
+          if (historyCourses.length > 0 && !prefilledCourseId) {
+            setSelectedCourseIds(historyCourses.map((c) => c.id));
+            setDepartmentId(historyCourses[0].departmentId);
+            setCourseName(historyCourses[0].courseName);
+            if (historyCourses[0].professor) {
+              setInstructor(historyCourses[0].professor);
+            }
+          }
+        } else {
+          setRecommendedCourses([]);
+        }
+
+        const sourceText =
+          data.source === "catalog_db"
+            ? "已命中本站書本圖鑑，並帶出中原常用課程！"
+            : data.source === "google_books"
+              ? "已透過 Google Books 自動帶入書目，請確認或微調欄位！"
+              : "已透過 Open Library 備援帶入書目，請確認或微調欄位！";
+        setLookupMessage(sourceText);
+        pushToast(sourceText, "success");
+      } else {
+        setExistingBookId(undefined);
+        setIsbn(cleanIsbn13);
+        const usedCandidate = applyFallbackBook(fallback);
+        setLookupSource(usedCandidate ? fallback!.candidate!.source : "not_found");
+        setLookupMessage(
+          usedCandidate
+            ? "已依封面辨識結果帶入書目，請確認或微調欄位！"
+            : data.message ||
+                "國內外資料庫皆查無此 ISBN，已保留條碼編號，請手動補齊書目資訊。"
+        );
+        pushToast(
+          usedCandidate ? "已帶入封面辨識書目" : "查無外部資料，已保留 ISBN 請手動補齊",
+          "info"
+        );
+      }
+
+      setStep(2);
+    } catch {
+      setIsbn(cleanIsbn13);
+      applyFallbackBook(fallback);
+      setLookupSource("not_found");
+      setLookupMessage("查詢外部書目服務逾時，已保留 ISBN，請直接手動填寫。");
+      pushToast("查詢連線異常，請直接手動補齊書目", "warning");
+      setStep(2);
+    } finally {
+      setIsLookingUp(false);
     }
   };
 
-  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setUploadedFileName(file.name);
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === "string") {
-        setPreviewUrl(reader.result);
-      }
-    };
-    reader.readAsDataURL(file);
-
-    void runSimulatedRecognition(() =>
-      bookRecognitionService.recognizeFromImage(file)
-    );
-  };
-
-  const handleSamplePhotoRecognize = (sampleIsbn: string, label: string) => {
-    setUploadedFileName(`${label}（示範封面樣本）`);
-    setPreviewUrl(undefined);
-    const fakeFile = new File(["demo"], `${sampleIsbn}.jpg`, {
-      type: "image/jpeg",
-    });
-    void runSimulatedRecognition(() =>
-      bookRecognitionService.recognizeFromImage(fakeFile, sampleIsbn)
-    );
-  };
-
-  const handleIsbnRecognize = (e?: React.FormEvent) => {
-    e?.preventDefault();
-    void runSimulatedRecognition(() =>
-      bookRecognitionService.recognizeFromIsbn(isbnInput)
-    );
+  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []).slice(0, 3);
+    for (const file of files) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === "string") {
+          setListingPhotos((prev) => [...prev, reader.result as string].slice(0, 3));
+        }
+      };
+      reader.readAsDataURL(file);
+    }
   };
 
   const toggleLocation = (loc: MeetupLocation) => {
@@ -215,562 +386,621 @@ function SellPageForm({ prefilledBook }: { prefilledBook?: BookCard }) {
     );
   };
 
-  const handlePublish = (e: React.FormEvent) => {
+  const goToStep3 = () => {
+    if (!title.trim() || !author.trim()) {
+      pushToast("請填寫書名與作者後再繼續", "warning");
+      return;
+    }
+    setStep(3);
+  };
+
+  const handlePublish = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim() || !author.trim()) {
-      pushToast("請先完成書籍辨識或填寫書名與作者", "warning");
+      pushToast("書名與作者不可為空", "warning");
       return;
     }
 
-    const res = createListingWithBook({
-      existingBookId,
-      title: title.trim(),
-      author: author.trim(),
-      isbn: isbn.trim() || "待補 ISBN",
-      publisher: publisher.trim() || "未指定出版社",
-      edition: edition.trim() || "第 1 版",
-      publishYear: Number(publishYear) || 2024,
-      collegeId,
-      departmentId,
-      grade,
-      courseName: courseName.trim() || "課程未分類",
-      instructor: instructor.trim() || "待確認教師",
-      newBookPrice: Number(newBookPrice) || 600,
-      coverUrl: previewUrl,
-      mode,
-      price: mode === "免費捐贈" ? 0 : Number(price) || 0,
-      condition,
-      notesLevel,
-      bonusMaterials: bonusMaterials.trim() || undefined,
-      meetupLocations,
-      meetupDateRange: meetupDateRange.trim() || "平日皆可",
-      meetupTimeSlots,
-      note: note.trim() || undefined,
-      isDemoAiRecognized: Boolean(recognitionResult),
-    });
+    setIsSubmitting(true);
+    try {
+      const primaryCourse: CourseOption | undefined = allCourses.find((c) =>
+        selectedCourseIds.includes(c.id)
+      );
+      const resolvedDeptId =
+        primaryCourse && !primaryCourse.isGeneral
+          ? primaryCourse.departmentId
+          : departmentId === "all" || departmentId === "ge"
+            ? "im"
+            : departmentId;
+      const resolvedDept = CYCU_DEPARTMENTS.find((d) => d.id === resolvedDeptId);
+      const resolvedCollegeId = resolvedDept?.collegeId ?? "business";
+      const resolvedCourseName =
+        courseName.trim() || primaryCourse?.courseName || "通用教材／未指定課程";
+      const resolvedGrade = primaryCourse?.grade ?? grade;
 
-    setPublishedInfo({
-      bookId: res.book.id,
-      bookTitle: res.book.title,
-      matchedWishCount: res.matchedWishCount,
-    });
+      // 1. 呼叫後端上架 API（若設定 Supabase 則執行正規化 Upsert 與關聯寫入）
+      await fetch("/api/listings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: title.trim(),
+          author: author.trim(),
+          publisher: publisher.trim(),
+          edition: edition.trim(),
+          publishYear: Number(publishYear) || new Date().getFullYear(),
+          isbn: isbn.trim(),
+          coverUrl,
+          courseIds: selectedCourseIds,
+          price: mode === "免費捐贈" ? 0 : Number(price) || 0,
+          condition,
+          notesLevel,
+          description: note.trim(),
+          images: listingPhotos,
+          meetupLocation: meetupLocations.join("、"),
+        }),
+      }).catch(() => null);
+
+      // 2. 同步更新本地 RebookContext（確保圖鑑與 /courses 即時呈現）
+      const res = createListingWithBook({
+        existingBookId,
+        title: title.trim(),
+        author: author.trim(),
+        isbn: isbn.trim() || "無 ISBN（自編教材）",
+        publisher: publisher.trim() || "未指定出版社",
+        edition: edition.trim() || "第 1 版",
+        publishYear: Number(publishYear) || new Date().getFullYear(),
+        collegeId: resolvedCollegeId,
+        departmentId: resolvedDeptId,
+        grade: resolvedGrade,
+        courseName: resolvedCourseName,
+        courseIds: selectedCourseIds,
+        instructor: instructor.trim() || "待確認教師",
+        newBookPrice: Number(newBookPrice) || 600,
+        coverUrl: coverUrl || listingPhotos[0],
+        images: listingPhotos,
+        mode,
+        price: mode === "免費捐贈" ? 0 : Number(price) || 0,
+        condition,
+        notesLevel,
+        bonusMaterials: bonusMaterials.trim() || undefined,
+        meetupLocations,
+        meetupDateRange: meetupDateRange.trim() || "平日皆可",
+        meetupTimeSlots,
+        note: note.trim() || undefined,
+        isDemoAiRecognized: lookupSource !== null && lookupSource !== "not_found",
+      });
+
+      setPublishedInfo({
+        bookId: res.book.id,
+        bookTitle: res.book.title,
+        matchedWishCount: res.matchedWishCount,
+        courseCount: selectedCourseIds.length,
+      });
+      setStep(4);
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
-  const departmentsForCollege = CYCU_DEPARTMENTS.filter(
-    (d) => d.collegeId === collegeId
-  );
+  const resetForNextBook = () => {
+    setStep(1);
+    setScanTab("camera");
+    setIsbnQuery("");
+    setExistingBookId(undefined);
+    setTitle("");
+    setAuthor("");
+    setIsbn("");
+    setPublisher("");
+    setEdition("第 1 版");
+    setPublishYear(new Date().getFullYear());
+    setCoverUrl(undefined);
+    setSelectedCourseIds([]);
+    setRecommendedCourses([]);
+    setCourseName("");
+    setInstructor("");
+    setListingPhotos([]);
+    setNote("");
+    setLookupSource(null);
+    setLookupMessage("");
+    setPublishedInfo(null);
+  };
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
-      {/* Header */}
-      <div className="rounded-3xl border border-[#2B7FA3]/15 bg-white p-5 shadow-sm sm:p-6">
-        <div className="flex flex-wrap items-center gap-2">
+    <div className="mx-auto max-w-4xl space-y-5 px-4 py-5 pb-24 sm:px-6 sm:py-8 md:pb-12">
+      {/* Top Banner + 4-Step Progress Bar */}
+      <div className="rounded-3xl border border-[#2B7FA3]/15 bg-white p-4 shadow-sm sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1.5 rounded-full bg-[#2B7FA3] px-3 py-1 text-xs font-bold text-white">
-            <Sparkles className="h-3.5 w-3.5" />
-            AI 智慧拍照辨識上架
+            <Barcode className="h-3.5 w-3.5" />
+            手機掃碼智慧上架
           </span>
-          <span className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-bold text-amber-800">
-            模擬辨識示範流程（尚未串接真實 Cloud Vision / Books API）
+          <span className="text-xs font-semibold text-slate-500">
+            步驟 {step} / 4
           </span>
         </div>
-        <h1 className="mt-2.5 text-2xl font-black text-slate-900 sm:text-3xl">
-          拍張封面或掃描 ISBN，30 秒完成二手書上架
+
+        <h1 className="mt-2.5 text-xl font-black text-slate-900 sm:text-2xl">
+          掃描書背條碼，自動歸檔中原課程與圖鑑
         </h1>
-        <p className="mt-1 text-sm text-slate-600">
-          系統會先以模擬 OCR 與示範書目庫帶入書名、作者、出版社與對應系所課程，確認後即可上架到書籍圖鑑與交易清單。
-        </p>
+
+        {/* 進度條 */}
+        <div className="mt-4 grid grid-cols-4 gap-1.5 sm:gap-3">
+          {STEPS.map((s) => {
+            const isCurrent = step === s.num;
+            const isCompleted = step > s.num;
+            const canJump = s.num < step && step < 4;
+            return (
+              <button
+                key={s.num}
+                type="button"
+                disabled={!canJump}
+                onClick={() => canJump && setStep(s.num as 1 | 2 | 3)}
+                className={`flex flex-col items-center gap-1 rounded-2xl border p-2 text-center transition sm:flex-row sm:justify-center sm:gap-2 sm:py-2.5 ${
+                  isCurrent
+                    ? "border-[#2B7FA3] bg-[#E8F5F8] text-[#1e5bb8]"
+                    : isCompleted
+                      ? "border-teal-200 bg-teal-50 text-teal-800 hover:bg-teal-100"
+                      : "border-slate-200 bg-slate-50 text-slate-400"
+                }`}
+              >
+                <span
+                  className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-extrabold ${
+                    isCurrent
+                      ? "bg-[#2B7FA3] text-white"
+                      : isCompleted
+                        ? "bg-teal-600 text-white"
+                        : "bg-slate-200 text-slate-500"
+                  }`}
+                >
+                  {isCompleted ? "✓" : s.num}
+                </span>
+                <span className="text-[11px] font-bold leading-tight sm:text-xs">
+                  {s.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
-      {/* Published Confirmation Banner */}
-      {publishedInfo && (
-        <div className="rounded-3xl border border-teal-200 bg-teal-50 p-5 shadow-sm">
-          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2 text-base font-extrabold text-teal-900">
-                <CheckCircle2 className="h-5 w-5 text-teal-600" />
-                「{publishedInfo.bookTitle}」已成功上架至 RE:BOOK！
+      {/* ════════════════════════════════════════════
+          STEP 1: 手機掃描 ISBN / 手動輸入 ISBN
+      ════════════════════════════════════════════ */}
+      {step === 1 && (
+        <div className="rounded-3xl border border-[#DCECEF] bg-white p-4 shadow-sm sm:p-6">
+          <div className="mb-4 grid grid-cols-3 gap-2 sm:flex sm:flex-wrap">
+            <button
+              type="button"
+              onClick={() => setScanTab("camera")}
+              className={`inline-flex flex-col items-center justify-center gap-1 rounded-xl px-2 py-2.5 text-[11px] font-bold transition sm:flex-row sm:gap-1.5 sm:px-4 sm:text-xs ${
+                scanTab === "camera"
+                  ? "bg-[#2B7FA3] text-white shadow-xs"
+                  : "border border-[#DCECEF] bg-[#F7FBFC] text-slate-700"
+              }`}
+            >
+              <Barcode className="h-4 w-4" />
+              掃描 ISBN 條碼
+            </button>
+            <button
+              type="button"
+              onClick={() => setScanTab("photo")}
+              className={`inline-flex flex-col items-center justify-center gap-1 rounded-xl px-2 py-2.5 text-[11px] font-bold transition sm:flex-row sm:gap-1.5 sm:px-4 sm:text-xs ${
+                scanTab === "photo"
+                  ? "bg-[#2B7FA3] text-white shadow-xs"
+                  : "border border-[#DCECEF] bg-[#F7FBFC] text-slate-700"
+              }`}
+            >
+              <Camera className="h-4 w-4" />
+              拍封面／傳照片
+            </button>
+            <button
+              type="button"
+              onClick={() => setScanTab("manual")}
+              className={`inline-flex flex-col items-center justify-center gap-1 rounded-xl px-2 py-2.5 text-[11px] font-bold transition sm:flex-row sm:gap-1.5 sm:px-4 sm:text-xs ${
+                scanTab === "manual"
+                  ? "bg-[#2B7FA3] text-white shadow-xs"
+                  : "border border-[#DCECEF] bg-[#F7FBFC] text-slate-700"
+              }`}
+            >
+              <Keyboard className="h-4 w-4" />
+              手動輸入 ISBN
+            </button>
+          </div>
+
+          {isLookingUp ? (
+            <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-[#DCECEF] bg-[#F7FBFC] py-14 text-center">
+              <Loader2 className="h-9 w-9 animate-spin text-[#2B7FA3]" />
+              <div>
+                <p className="text-sm font-extrabold text-slate-900">
+                  正在查詢書目與中原課程關聯...
+                </p>
+                <p className="mt-1 text-xs text-slate-500">
+                  依序比對：本站書本圖鑑 ➔ Google Books ➔ Open Library
+                </p>
               </div>
-              <p className="text-xs text-teal-800">
-                現在已可在首頁系所書籍圖鑑牆與書籍詳細頁看到這筆刊登。
-                {publishedInfo.matchedWishCount > 0 &&
-                  `（同時自動觸發 ${publishedInfo.matchedWishCount} 筆許願清單媒合提醒！）`}
-              </p>
             </div>
-            <div className="flex flex-wrap gap-2">
-              <Link
-                href={`/books/${publishedInfo.bookId}`}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-4 py-2 text-xs font-bold text-white hover:bg-teal-800"
-              >
-                前往書籍詳細頁查看
-                <ArrowRight className="h-4 w-4" />
-              </Link>
-              <Link
-                href="/"
-                className="rounded-xl border border-teal-300 bg-white px-4 py-2 text-xs font-bold text-teal-800 hover:bg-teal-100"
-              >
-                回圖鑑牆
-              </Link>
+          ) : scanTab === "photo" ? (
+            <CoverPhotoRecognizer
+              onIsbnFound={(code, photo) => void handleIsbnLookup(code, { photo })}
+              onCandidatePicked={handleCandidatePicked}
+              onManualWithPhoto={handleManualWithPhoto}
+            />
+          ) : scanTab === "camera" ? (
+            <IsbnBarcodeScanner
+              onDetected={(code) => void handleIsbnLookup(code)}
+              onFallbackToManual={() => setScanTab("manual")}
+              onSkipToForm={() => {
+                setLookupSource(null);
+                setStep(2);
+              }}
+            />
+          ) : (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleIsbnLookup(isbnQuery);
+              }}
+              className="space-y-4 rounded-2xl border border-[#DCECEF] bg-[#F7FBFC] p-4 sm:p-5"
+            >
+              <div>
+                <label className="mb-1.5 block text-xs font-bold text-slate-700">
+                  輸入書本背面的 10 碼或 13 碼 ISBN（支援含連字號或空白）
+                </label>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={isbnQuery}
+                    onChange={(e) => setIsbnQuery(e.target.value)}
+                    placeholder="例如：9789863479123 或 978-0-13-468599-1"
+                    className="flex-1 rounded-xl border border-[#DCECEF] bg-white px-4 py-3 font-mono text-sm text-slate-900 outline-none focus:border-[#2B7FA3]"
+                  />
+                  <button
+                    type="submit"
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#2B7FA3] px-5 py-3 text-sm font-bold text-white hover:bg-[#1e5bb8]"
+                  >
+                    <Search className="h-4 w-4" />
+                    自動查詢帶入
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-2 border-t border-[#DCECEF] pt-3">
+                <p className="text-[11px] font-bold text-slate-500">
+                  快速測試範例 ISBN（點擊立即體驗瀑布流查詢）：
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {[
+                    { code: "9789865038410", label: "管理資訊系統（站內圖鑑）" },
+                    { code: "9780134685991", label: "Effective Java" },
+                    { code: "9789863479123", label: "資料庫系統（示範書目）" },
+                    { code: "9780134093413", label: "Campbell Biology（外部 API）" },
+                  ].map((sample) => (
+                    <button
+                      key={sample.code}
+                      type="button"
+                      onClick={() => void handleIsbnLookup(sample.code)}
+                      className="rounded-lg border border-[#DCECEF] bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:border-[#2B7FA3] hover:text-[#2B7FA3]"
+                    >
+                      {sample.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLookupSource(null);
+                    setStep(2);
+                  }}
+                  className="inline-flex items-center gap-1 text-xs font-bold text-slate-500 hover:text-slate-800"
+                >
+                  <PenLine className="h-3.5 w-3.5" />
+                  沒有 ISBN（老師自編講義）？直接手動填寫 →
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      )}
+
+      {/* ════════════════════════════════════════════
+          STEP 2: 確認書目資訊 & 中原課程歸類
+      ════════════════════════════════════════════ */}
+      {step === 2 && (
+        <div className="space-y-5 rounded-3xl border border-[#DCECEF] bg-white p-4 shadow-sm sm:p-6">
+          {/* 查詢來源提示 */}
+          {lookupMessage && (
+            <div
+              className={`flex items-start gap-2 rounded-2xl border p-3.5 text-xs font-semibold ${
+                lookupSource === "not_found"
+                  ? "border-amber-200 bg-amber-50 text-amber-900"
+                  : "border-teal-200 bg-teal-50 text-teal-900"
+              }`}
+            >
+              <Sparkles className="mt-0.5 h-4 w-4 shrink-0" />
+              <div>
+                <p>{lookupMessage}</p>
+                <p className="mt-0.5 text-[11px] opacity-80">
+                  所有自動帶入的欄位皆可直接點擊微調（避免抓到舊版或英文書名）。
+                </p>
+              </div>
             </div>
+          )}
+
+          {/* 書目基本資料表單 */}
+          <div className="flex flex-col gap-4 sm:flex-row">
+            {/* 書封預覽 */}
+            <div className="flex shrink-0 flex-col items-center gap-2 sm:w-32">
+              <div className="flex h-40 w-28 items-center justify-center overflow-hidden rounded-xl border border-[#DCECEF] bg-slate-100">
+                {coverUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={coverUrl}
+                    alt={title || "書籍封面"}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <div className="p-2 text-center text-[11px] font-semibold text-slate-400">
+                    <BookOpen className="mx-auto mb-1 h-6 w-6" />
+                    尚無書封
+                  </div>
+                )}
+              </div>
+              <label className="cursor-pointer text-[11px] font-bold text-[#2B7FA3] hover:underline">
+                更換封面圖片
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    const reader = new FileReader();
+                    reader.onload = () => {
+                      if (typeof reader.result === "string") {
+                        setCoverUrl(reader.result);
+                      }
+                    };
+                    reader.readAsDataURL(file);
+                  }}
+                />
+              </label>
+            </div>
+
+            {/* 可編輯書目欄位 */}
+            <div className="grid flex-1 gap-3 sm:grid-cols-2">
+              <div className="sm:col-span-2">
+                <label className="mb-1 block text-xs font-bold text-slate-700">
+                  書名 *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="請輸入完整書名"
+                  className="w-full rounded-xl border border-[#DCECEF] bg-[#F7FBFC] px-3 py-2.5 text-sm font-semibold text-slate-900 outline-none focus:border-[#2B7FA3]"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">
+                  作者 *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={author}
+                  onChange={(e) => setAuthor(e.target.value)}
+                  placeholder="例如：陳會安 / Kenneth Laudon"
+                  className="w-full rounded-xl border border-[#DCECEF] bg-[#F7FBFC] px-3 py-2 text-sm text-slate-900 outline-none focus:border-[#2B7FA3]"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">
+                  ISBN-13 / ISBN-10
+                </label>
+                <input
+                  type="text"
+                  value={isbn}
+                  onChange={(e) => setIsbn(e.target.value)}
+                  placeholder="例：9789863479123（講義可留空）"
+                  className="w-full rounded-xl border border-[#DCECEF] bg-[#F7FBFC] px-3 py-2 font-mono text-sm text-slate-900 outline-none focus:border-[#2B7FA3]"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">
+                  出版社
+                </label>
+                <input
+                  type="text"
+                  value={publisher}
+                  onChange={(e) => setPublisher(e.target.value)}
+                  placeholder="例如：碁峰、東華、Pearson"
+                  className="w-full rounded-xl border border-[#DCECEF] bg-[#F7FBFC] px-3 py-2 text-sm text-slate-900 outline-none focus:border-[#2B7FA3]"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">
+                    版次
+                  </label>
+                  <input
+                    type="text"
+                    value={edition}
+                    onChange={(e) => setEdition(e.target.value)}
+                    placeholder="第 5 版"
+                    className="w-full rounded-xl border border-[#DCECEF] bg-[#F7FBFC] px-3 py-2 text-sm text-slate-900 outline-none focus:border-[#2B7FA3]"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">
+                    出版年份
+                  </label>
+                  <input
+                    type="number"
+                    value={publishYear}
+                    onChange={(e) => setPublishYear(Number(e.target.value))}
+                    className="w-full rounded-xl border border-[#DCECEF] bg-[#F7FBFC] px-3 py-2 text-sm text-slate-900 outline-none focus:border-[#2B7FA3]"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* 中原大學「系所 / 課程」智慧歸類 */}
+          <CourseMultiSelector
+            allCourses={allCourses}
+            recommendedCourses={effectiveRecommendedCourses}
+            selectedCourseIds={selectedCourseIds}
+            onChangeSelectedCourseIds={setSelectedCourseIds}
+            activeDepartmentId={departmentId}
+            onChangeDepartmentId={setDepartmentId}
+            customCourseName={courseName}
+            onChangeCustomCourseName={setCourseName}
+            instructor={instructor}
+            onChangeInstructor={setInstructor}
+          />
+
+          <div className="flex items-center justify-between gap-3 pt-2">
+            <button
+              type="button"
+              onClick={() => setStep(1)}
+              className="inline-flex items-center gap-1 rounded-xl border border-[#DCECEF] px-4 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+            >
+              <ArrowLeft className="h-4 w-4" />
+              重掃 ISBN
+            </button>
+            <button
+              type="button"
+              onClick={goToStep3}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#2B7FA3] px-5 py-2.5 text-sm font-bold text-white hover:bg-[#1e5bb8]"
+            >
+              下一步：書況與定價
+              <ArrowRight className="h-4 w-4" />
+            </button>
           </div>
         </div>
       )}
 
-      {/* Step 1: AI Recognition Method */}
-      <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-base font-extrabold text-slate-900">
-            步驟 1｜選擇書籍辨識方式
-          </h2>
-          <div className="flex rounded-xl bg-slate-100 p-1">
-            <button
-              type="button"
-              onClick={() => setInputMode("photo")}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold transition ${
-                inputMode === "photo"
-                  ? "bg-[#2B7FA3] text-white"
-                  : "text-slate-600 hover:bg-white"
-              }`}
-            >
-              <Camera className="h-4 w-4" />
-              拍攝／上傳書籍封面
-            </button>
-            <button
-              type="button"
-              onClick={() => setInputMode("isbn")}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold transition ${
-                inputMode === "isbn"
-                  ? "bg-[#2B7FA3] text-white"
-                  : "text-slate-600 hover:bg-white"
-              }`}
-            >
-              <Barcode className="h-4 w-4" />
-              輸入 ISBN／模擬掃條碼
-            </button>
+      {/* ════════════════════════════════════════════
+          STEP 3: 書況、劃記程度、定價與校內面交
+      ════════════════════════════════════════════ */}
+      {step === 3 && (
+        <form
+          onSubmit={(e) => void handlePublish(e)}
+          className="space-y-5 rounded-3xl border border-[#DCECEF] bg-white p-4 shadow-sm sm:p-6"
+        >
+          <div className="rounded-2xl bg-[#F7FBFC] p-3.5 text-xs">
+            <p className="font-extrabold text-slate-900">{title}</p>
+            <p className="mt-0.5 text-slate-500">
+              {author} · ISBN {isbn || "無"} · 已歸類{" "}
+              {selectedCourseIds.length > 0
+                ? `${selectedCourseIds.length} 門課程`
+                : courseName || "一般教材"}
+            </p>
           </div>
-        </div>
 
-        {inputMode === "photo" ? (
-          <div className="grid gap-4 md:grid-cols-[1.2fr_1fr]">
-            <label className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[#2B7FA3]/35 bg-[#F7FBFC] p-6 text-center transition hover:border-[#2B7FA3] hover:bg-[#E8F5F8]/40">
-              <input
-                type="file"
-                accept="image/*"
-                capture="environment"
-                onChange={handleImageUpload}
-                className="hidden"
-              />
-              {previewUrl ? (
-                <div className="space-y-2">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={previewUrl}
-                    alt="書籍封面預覽"
-                    className="mx-auto h-40 rounded-xl object-contain shadow-sm"
-                  />
-                  <p className="text-xs font-bold text-[#2B7FA3]">
-                    已選擇：{uploadedFileName}（點擊可重新拍攝或更換）
-                  </p>
-                </div>
-              ) : (
-                <>
-                  <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#E8F5F8] text-[#2B7FA3]">
-                    <ImagePlus className="h-6 w-6" />
-                  </div>
-                  <p className="mt-3 text-sm font-extrabold text-slate-800">
-                    點擊上傳書籍封面照片，或開啟手機相機拍攝
-                  </p>
-                  <p className="mt-1 text-xs text-slate-500">
-                    支援 JPG / PNG / WebP，上傳後將觸發模擬 OCR 辨識流程
-                  </p>
-                  <span className="mt-3 inline-flex items-center gap-1 rounded-xl bg-[#2B7FA3] px-4 py-2 text-xs font-bold text-white">
-                    <Upload className="h-3.5 w-3.5" />
-                    選擇照片檔案
-                  </span>
-                </>
-              )}
-            </label>
-
-            <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
-              <p className="text-xs font-extrabold text-slate-800">
-                手邊暫時沒照片？點選下列示範書封立即測試 OCR：
-              </p>
-              <div className="mt-3 space-y-2">
-                {Object.values(MOCK_RECOGNITION_PRESETS).map((preset) => (
+          {/* 上架模式與售價 */}
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="mb-1.5 block text-xs font-bold text-slate-700">
+                上架方式
+              </label>
+              <div className="grid grid-cols-3 gap-2">
+                {(["出售", "免費捐贈", "開放交換"] as ListingMode[]).map((m) => (
                   <button
-                    key={preset.isbn}
+                    key={m}
                     type="button"
-                    onClick={() =>
-                      handleSamplePhotoRecognize(preset.isbn, preset.title)
-                    }
-                    className="flex w-full items-center justify-between rounded-xl border border-slate-200 bg-white px-3 py-2 text-left text-xs transition hover:border-[#2B7FA3]/40 hover:bg-[#E8F5F8]/40"
+                    onClick={() => setMode(m)}
+                    className={`rounded-xl py-2.5 text-xs font-bold transition ${
+                      mode === m
+                        ? m === "免費捐贈"
+                          ? "bg-teal-600 text-white"
+                          : "bg-[#2B7FA3] text-white"
+                        : "border border-[#DCECEF] bg-[#F7FBFC] text-slate-700"
+                    }`}
                   >
-                    <div className="min-w-0 pr-2">
-                      <p className="truncate font-bold text-slate-800">
-                        {preset.title}
-                      </p>
-                      <p className="text-[11px] text-slate-500">
-                        {preset.suggestedCourseName} · ISBN {preset.isbn}
-                      </p>
-                    </div>
-                    <span className="shrink-0 rounded-lg bg-[#E8F5F8] px-2 py-1 text-[11px] font-bold text-[#2B7FA3]">
-                      模擬辨識
-                    </span>
+                    {m}
                   </button>
                 ))}
               </div>
             </div>
-          </div>
-        ) : (
-          <form onSubmit={handleIsbnRecognize} className="space-y-3">
-            <div className="flex flex-col gap-2.5 sm:flex-row">
-              <input
-                type="text"
-                value={isbnInput}
-                onChange={(e) => setIsbnInput(e.target.value)}
-                placeholder="輸入 10 或 13 碼 ISBN，例如 9789863479123"
-                className="flex-1 rounded-xl border border-slate-200 bg-[#F7FBFC] px-4 py-2.5 font-mono text-sm outline-none focus:border-[#2B7FA3]"
-              />
-              <button
-                type="submit"
-                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#2B7FA3] px-5 py-2.5 text-sm font-bold text-white hover:bg-[#47A1BE]"
-              >
-                <Barcode className="h-4 w-4" />
-                模擬掃描查詢 ISBN
-              </button>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="font-semibold text-slate-500">快速帶入測試條碼：</span>
-              {Object.values(MOCK_RECOGNITION_PRESETS).map((preset) => (
-                <button
-                  key={preset.isbn}
-                  type="button"
-                  onClick={() => {
-                    setIsbnInput(preset.isbn);
-                    void runSimulatedRecognition(() =>
-                      bookRecognitionService.recognizeFromIsbn(preset.isbn)
-                    );
-                  }}
-                  className="rounded-lg border border-slate-200 bg-[#F7FBFC] px-2.5 py-1 font-mono text-[11px] font-bold text-[#2B7FA3] hover:bg-[#E8F5F8]"
-                >
-                  {preset.isbn}
-                </button>
-              ))}
-            </div>
-          </form>
-        )}
 
-        {/* Loading Progress Animation */}
-        {isRecognizing && (
-          <div className="mt-4 rounded-2xl border border-[#2B7FA3]/25 bg-[#E8F5F8]/70 p-4">
-            <div className="flex items-center gap-2.5 text-sm font-extrabold text-[#2B7FA3]">
-              <Loader2 className="h-5 w-5 animate-spin" />
-              正在執行模擬 AI 書籍辨識流程...
-            </div>
-            <div className="mt-3 grid gap-2 sm:grid-cols-3">
-              {[
-                { step: 1, text: "1. 封面影像 / 條碼擷取" },
-                { step: 2, text: "2. 模擬 OCR 文字與書目解析" },
-                { step: 3, text: "3. 比對中原系所課程資料庫" },
-              ].map((s) => (
-                <div
-                  key={s.step}
-                  className={`rounded-xl px-3 py-2 text-xs font-bold transition ${
-                    recognitionStep >= s.step
-                      ? "bg-[#2B7FA3] text-white"
-                      : "bg-white/70 text-slate-400"
-                  }`}
-                >
-                  {s.text}
+            <div>
+              <label className="mb-1.5 block text-xs font-bold text-slate-700">
+                售價（NT$）
+              </label>
+              {mode === "免費捐贈" ? (
+                <div className="rounded-xl border border-teal-200 bg-teal-50 px-3 py-2.5 text-xs font-bold text-teal-800">
+                  免費捐贈給下一屆學弟妹（NT$ 0）
                 </div>
-              ))}
+              ) : (
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    min={0}
+                    value={price}
+                    onChange={(e) => setPrice(Number(e.target.value))}
+                    className="w-full rounded-xl border border-[#DCECEF] bg-[#F7FBFC] px-3 py-2.5 text-sm font-bold text-slate-900 outline-none focus:border-[#2B7FA3]"
+                  />
+                  <div className="flex shrink-0 gap-1">
+                    {[0.5, 0.4, 0.3].map((ratio) => (
+                      <button
+                        key={ratio}
+                        type="button"
+                        onClick={() =>
+                          setPrice(Math.round((newBookPrice || 600) * ratio))
+                        }
+                        className="rounded-lg border border-[#DCECEF] bg-white px-2 py-2 text-[11px] font-bold text-slate-600 hover:border-[#2B7FA3]"
+                      >
+                        {ratio * 10}折
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
-        )}
 
-        {/* OCR Result Preview */}
-        {recognitionResult && !isRecognizing && (
-          <div className="mt-4 rounded-2xl border border-teal-200 bg-teal-50/70 p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-teal-900">
-                <FileText className="h-4 w-4 text-teal-700" />
-                {recognitionResult.sourceLabel}（模擬信心度{" "}
-                {Math.round(recognitionResult.confidence * 100)}%）
-              </span>
-              <span className="text-[11px] font-semibold text-teal-700">
-                以下欄位已自動填入，請於步驟 2 確認或修改
-              </span>
-            </div>
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {recognitionResult.ocrExtractedLines.map((line, i) => (
-                <span
-                  key={i}
-                  className="rounded-md border border-teal-200 bg-white px-2 py-0.5 font-mono text-[11px] text-slate-700"
-                >
-                  {line}
-                </span>
-              ))}
-            </div>
-          </div>
-        )}
-      </section>
-
-      {/* Step 2 & 3: Confirm Book Info & Meetup Settings */}
-      <form
-        onSubmit={handlePublish}
-        className="space-y-6 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"
-      >
-        <div>
-          <h2 className="text-base font-extrabold text-slate-900">
-            步驟 2｜確認或修改書籍資料與對應課程
-          </h2>
-          <p className="text-xs text-slate-500">
-            若該 ISBN 已存在於圖鑑，系統會自動關聯至該書籍；若為全新教材，將自動建立新書籍加入圖鑑。
-          </p>
-
-          <div className="mt-4 grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
-            <div className="sm:col-span-2">
-              <label className="mb-1 block text-xs font-bold text-slate-700">
-                書名 *
-              </label>
-              <input
-                type="text"
-                required
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="請先使用上方辨識，或手動輸入書名"
-                className="w-full rounded-xl border border-slate-200 bg-[#F7FBFC] px-3 py-2 text-sm font-semibold outline-none focus:border-[#2B7FA3]"
-              />
-            </div>
-
+          {/* 書況 & 劃記程度 */}
+          <div className="grid gap-4 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-bold text-slate-700">
-                作者 *
+              <label className="mb-1.5 block text-xs font-bold text-slate-700">
+                書況等級
               </label>
-              <input
-                type="text"
-                required
-                value={author}
-                onChange={(e) => setAuthor(e.target.value)}
-                placeholder="作者姓名"
-                className="w-full rounded-xl border border-slate-200 bg-[#F7FBFC] px-3 py-2 text-sm outline-none focus:border-[#2B7FA3]"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-bold text-slate-700">
-                ISBN
-              </label>
-              <input
-                type="text"
-                value={isbn}
-                onChange={(e) => setIsbn(e.target.value)}
-                placeholder="978..."
-                className="w-full rounded-xl border border-slate-200 bg-[#F7FBFC] px-3 py-2 font-mono text-sm outline-none focus:border-[#2B7FA3]"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-bold text-slate-700">
-                出版社
-              </label>
-              <input
-                type="text"
-                value={publisher}
-                onChange={(e) => setPublisher(e.target.value)}
-                placeholder="例：碁峰資訊"
-                className="w-full rounded-xl border border-slate-200 bg-[#F7FBFC] px-3 py-2 text-sm outline-none focus:border-[#2B7FA3]"
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">
-                  版次
-                </label>
-                <input
-                  type="text"
-                  value={edition}
-                  onChange={(e) => setEdition(e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 bg-[#F7FBFC] px-3 py-2 text-sm outline-none focus:border-[#2B7FA3]"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">
-                  出版年份
-                </label>
-                <input
-                  type="number"
-                  value={publishYear}
-                  onChange={(e) => setPublishYear(Number(e.target.value))}
-                  className="w-full rounded-xl border border-slate-200 bg-[#F7FBFC] px-3 py-2 text-sm outline-none focus:border-[#2B7FA3]"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-bold text-slate-700">
-                對應學院
-              </label>
-              <select
-                value={collegeId}
-                onChange={(e) => {
-                  const nextCollege = e.target.value;
-                  setCollegeId(nextCollege);
-                  const firstDept = CYCU_DEPARTMENTS.find(
-                    (d) => d.collegeId === nextCollege
-                  );
-                  if (firstDept) setDepartmentId(firstDept.id);
-                }}
-                className="w-full rounded-xl border border-slate-200 bg-[#F7FBFC] px-3 py-2 text-sm font-semibold outline-none focus:border-[#2B7FA3]"
-              >
-                {CYCU_COLLEGES.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-bold text-slate-700">
-                對應系所
-              </label>
-              <select
-                value={departmentId}
-                onChange={(e) => setDepartmentId(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 bg-[#F7FBFC] px-3 py-2 text-sm font-semibold outline-none focus:border-[#2B7FA3]"
-              >
-                {departmentsForCollege.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-bold text-slate-700">
-                適用年級
-              </label>
-              <select
-                value={grade}
-                onChange={(e) => setGrade(e.target.value as GradeLevel)}
-                className="w-full rounded-xl border border-slate-200 bg-[#F7FBFC] px-3 py-2 text-sm font-semibold outline-none focus:border-[#2B7FA3]"
-              >
-                {GRADES.map((g) => (
-                  <option key={g} value={g}>
-                    {g}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-bold text-slate-700">
-                對應課程名稱
-              </label>
-              <input
-                type="text"
-                value={courseName}
-                onChange={(e) => setCourseName(e.target.value)}
-                placeholder="例：資料庫管理系統"
-                className="w-full rounded-xl border border-slate-200 bg-[#F7FBFC] px-3 py-2 text-sm outline-none focus:border-[#2B7FA3]"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-bold text-slate-700">
-                授課教師
-              </label>
-              <input
-                type="text"
-                value={instructor}
-                onChange={(e) => setInstructor(e.target.value)}
-                placeholder="例：林家宏 教授"
-                className="w-full rounded-xl border border-slate-200 bg-[#F7FBFC] px-3 py-2 text-sm outline-none focus:border-[#2B7FA3]"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-bold text-slate-700">
-                新書參考定價（NT$）
-              </label>
-              <input
-                type="number"
-                min={0}
-                value={newBookPrice}
-                onChange={(e) => setNewBookPrice(Number(e.target.value))}
-                className="w-full rounded-xl border border-slate-200 bg-[#F7FBFC] px-3 py-2 text-sm outline-none focus:border-[#2B7FA3]"
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* Step 3: Condition, Price, and CYCU Meetup Settings */}
-        <div className="border-t border-slate-100 pt-5">
-          <h2 className="text-base font-extrabold text-slate-900">
-            步驟 3｜書況、流通方式與中原校內面交設定
-          </h2>
-
-          <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div>
-              <label className="mb-1 block text-xs font-bold text-slate-700">
-                流通方式
-              </label>
-              <select
-                value={mode}
-                onChange={(e) => {
-                  const next = e.target.value as ListingMode;
-                  setMode(next);
-                  if (next === "免費捐贈") setPrice(0);
-                }}
-                className="w-full rounded-xl border border-slate-200 bg-[#F7FBFC] px-3 py-2 text-sm font-bold text-[#2B7FA3] outline-none focus:border-[#2B7FA3]"
-              >
-                <option value="出售">二手出售</option>
-                <option value="免費捐贈">免費捐贈（傳承下一屆）</option>
-                <option value="開放交換">開放交換課本</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-bold text-slate-700">
-                二手售價（NT$）
-              </label>
-              <input
-                type="number"
-                min={0}
-                disabled={mode === "免費捐贈"}
-                value={mode === "免費捐贈" ? 0 : price}
-                onChange={(e) => setPrice(Number(e.target.value))}
-                className="w-full rounded-xl border border-slate-200 bg-[#F7FBFC] px-3 py-2 text-sm font-extrabold text-[#2B7FA3] outline-none focus:border-[#2B7FA3] disabled:opacity-60"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-bold text-slate-700">
-                書況標籤
-              </label>
-              <select
-                value={condition}
-                onChange={(e) => setCondition(e.target.value as BookCondition)}
-                className="w-full rounded-xl border border-slate-200 bg-[#F7FBFC] px-3 py-2 text-sm font-semibold outline-none focus:border-[#2B7FA3]"
-              >
+              <div className="grid grid-cols-2 gap-2">
                 {CONDITIONS.map((c) => (
-                  <option key={c} value={c}>
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => setCondition(c)}
+                    className={`rounded-xl py-2 text-xs font-bold transition ${
+                      condition === c
+                        ? "bg-[#2B7FA3] text-white"
+                        : "border border-[#DCECEF] bg-[#F7FBFC] text-slate-700"
+                    }`}
+                  >
                     {c}
-                  </option>
+                  </button>
                 ))}
-              </select>
+              </div>
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-bold text-slate-700">
-                筆記與畫線狀況
+              <label className="mb-1.5 block text-xs font-bold text-slate-700">
+                劃記／筆記程度
               </label>
               <select
                 value={notesLevel}
                 onChange={(e) => setNotesLevel(e.target.value as NotesLevel)}
-                className="w-full rounded-xl border border-slate-200 bg-[#F7FBFC] px-3 py-2 text-sm font-semibold outline-none focus:border-[#2B7FA3]"
+                className="w-full rounded-xl border border-[#DCECEF] bg-[#F7FBFC] px-3 py-2.5 text-xs font-semibold text-slate-800 outline-none focus:border-[#2B7FA3]"
               >
                 {NOTES_LEVELS.map((n) => (
                   <option key={n} value={n}>
@@ -781,173 +1011,202 @@ function SellPageForm({ prefilledBook }: { prefilledBook?: BookCard }) {
             </div>
           </div>
 
-          <div className="mt-4 grid gap-4 md:grid-cols-2">
-            <div>
-              <label className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-slate-700">
-                <MapPin className="h-4 w-4 text-[#2B7FA3]" />
-                校內可面交地點（可複選）
-              </label>
-              <div className="grid grid-cols-2 gap-2">
-                {MEETUP_LOCATIONS.map((loc) => {
-                  const selected = meetupLocations.includes(loc);
-                  return (
-                    <button
-                      key={loc}
-                      type="button"
-                      onClick={() => toggleLocation(loc)}
-                      className={`rounded-xl border px-3 py-2 text-xs font-bold transition ${
-                        selected
-                          ? "border-[#2B7FA3] bg-[#E8F5F8] text-[#2B7FA3]"
-                          : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
-                      }`}
-                    >
-                      {selected ? "✓ " : ""}中原 {loc}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="space-y-3">
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">
-                  可面交日期
-                </label>
+          {/* 實拍照片上傳 */}
+          <div>
+            <label className="mb-1.5 block text-xs font-bold text-slate-700">
+              書況實拍照片（最多 3 張，選填）
+            </label>
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-dashed border-[#2B7FA3]/50 bg-[#F7FBFC] px-4 py-2.5 text-xs font-bold text-[#2B7FA3] hover:bg-[#E8F5F8]">
+                <ImagePlus className="h-4 w-4" />
+                上傳書況照片
                 <input
-                  type="text"
-                  value={meetupDateRange}
-                  onChange={(e) => setMeetupDateRange(e.target.value)}
-                  placeholder="例如：週一至週五、週二及週四"
-                  className="w-full rounded-xl border border-slate-200 bg-[#F7FBFC] px-3 py-2 text-sm outline-none focus:border-[#2B7FA3]"
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  className="hidden"
+                  onChange={handlePhotoUpload}
                 />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">
-                  可面交時段（可複選）
-                </label>
-                <div className="flex flex-wrap gap-1.5">
-                  {TIME_SLOTS.map((slot) => {
-                    const active = meetupTimeSlots.includes(slot);
-                    return (
-                      <button
-                        key={slot}
-                        type="button"
-                        onClick={() => toggleTimeSlot(slot)}
-                        className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
-                          active
-                            ? "border-[#2B7FA3] bg-[#2B7FA3] text-white"
-                            : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
-                        }`}
-                      >
-                        {slot}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+              </label>
+              {listingPhotos.map((src, idx) => (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  key={idx}
+                  src={src}
+                  alt={`實拍圖 ${idx + 1}`}
+                  className="h-14 w-14 rounded-xl border border-[#DCECEF] object-cover"
+                />
+              ))}
             </div>
           </div>
 
-          <div className="mt-4 grid gap-3 sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block text-xs font-bold text-slate-700">
-                附贈資料（選填）
-              </label>
+          {/* 校內面交地點與時段 */}
+          <div className="space-y-3 rounded-2xl border border-[#DCECEF] bg-[#F7FBFC] p-4">
+            <div className="flex items-center gap-1.5 text-xs font-extrabold text-slate-800">
+              <MapPin className="h-4 w-4 text-[#2B7FA3]" />
+              中原校內面交地點與時段
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {MEETUP_LOCATIONS.map((loc) => (
+                <button
+                  key={loc}
+                  type="button"
+                  onClick={() => toggleLocation(loc)}
+                  className={`rounded-full px-3 py-1.5 text-xs font-bold transition ${
+                    meetupLocations.includes(loc)
+                      ? "bg-[#2B7FA3] text-white"
+                      : "border border-[#DCECEF] bg-white text-slate-600"
+                  }`}
+                >
+                  {loc}
+                </button>
+              ))}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {TIME_SLOTS.map((slot) => (
+                <button
+                  key={slot}
+                  type="button"
+                  onClick={() => toggleTimeSlot(slot)}
+                  className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+                    meetupTimeSlots.includes(slot)
+                      ? "bg-[#E8F5F8] text-[#1e5bb8] ring-1 ring-[#2B7FA3]"
+                      : "border border-[#DCECEF] bg-white text-slate-500"
+                  }`}
+                >
+                  {slot}
+                </button>
+              ))}
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <input
+                type="text"
+                value={meetupDateRange}
+                onChange={(e) => setMeetupDateRange(e.target.value)}
+                placeholder="可面交日期（例：週一至週五）"
+                className="rounded-xl border border-[#DCECEF] bg-white px-3 py-2 text-xs text-slate-800 outline-none focus:border-[#2B7FA3]"
+              />
               <input
                 type="text"
                 value={bonusMaterials}
                 onChange={(e) => setBonusMaterials(e.target.value)}
-                placeholder="例：附期中重點筆記、透明書套"
-                className="w-full rounded-xl border border-slate-200 bg-[#F7FBFC] px-3 py-2 text-sm outline-none focus:border-[#2B7FA3]"
+                placeholder="附贈資料（例：附期中考古題電子檔）"
+                className="rounded-xl border border-[#DCECEF] bg-white px-3 py-2 text-xs text-slate-800 outline-none focus:border-[#2B7FA3]"
               />
             </div>
+            <textarea
+              rows={2}
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder="補充說明書況、折角或可約時間..."
+              className="w-full rounded-xl border border-[#DCECEF] bg-white px-3 py-2 text-xs text-slate-800 outline-none focus:border-[#2B7FA3]"
+            />
+          </div>
 
-            <div>
-              <label className="mb-1 block text-xs font-bold text-slate-700">
-                其他補充說明（選填）
-              </label>
-              <input
-                type="text"
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                placeholder="例：全人村 7-11 前面交最方便"
-                className="w-full rounded-xl border border-slate-200 bg-[#F7FBFC] px-3 py-2 text-sm outline-none focus:border-[#2B7FA3]"
-              />
-            </div>
+          <div className="flex items-center justify-between gap-3 pt-2">
+            <button
+              type="button"
+              onClick={() => setStep(2)}
+              className="inline-flex items-center gap-1 rounded-xl border border-[#DCECEF] px-4 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+            >
+              <ArrowLeft className="h-4 w-4" />
+              返回修改書目
+            </button>
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-6 py-3 text-sm font-bold text-white shadow-sm hover:bg-teal-700 disabled:opacity-60"
+            >
+              {isSubmitting ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  上架處理中...
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 className="h-4 w-4" />
+                  確認發布上架
+                </>
+              )}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* ════════════════════════════════════════════
+          STEP 4: 完成上架
+      ════════════════════════════════════════════ */}
+      {step === 4 && publishedInfo && (
+        <div className="rounded-3xl border border-teal-200 bg-teal-50/70 p-6 text-center shadow-sm sm:p-8">
+          <CheckCircle2 className="mx-auto h-12 w-12 text-teal-600" />
+          <h2 className="mt-3 text-xl font-black text-teal-950 sm:text-2xl">
+            「{publishedInfo.bookTitle}」已成功上架！
+          </h2>
+          <p className="mt-2 text-xs leading-relaxed text-teal-800 sm:text-sm">
+            系統已將此書正規化歸檔至「書本圖鑑」，並同步關聯至{" "}
+            <span className="font-bold">{publishedInfo.courseCount || 1}</span>{" "}
+            門中原課程底下。
+            {publishedInfo.matchedWishCount > 0 &&
+              ` 同時自動媒合了 ${publishedInfo.matchedWishCount} 筆同學的許願清單！`}
+          </p>
+
+          <div className="mt-6 flex flex-wrap justify-center gap-3">
+            <Link
+              href={`/books/${publishedInfo.bookId}`}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-5 py-2.5 text-xs font-bold text-white hover:bg-teal-800"
+            >
+              <BookOpen className="h-4 w-4" />
+              前往書本圖鑑頁查看
+            </Link>
+            <Link
+              href="/courses"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-teal-300 bg-white px-5 py-2.5 text-xs font-bold text-teal-900 hover:bg-teal-100"
+            >
+              <GraduationCap className="h-4 w-4" />
+              前往課程瀏覽確認
+            </Link>
+            <button
+              type="button"
+              onClick={resetForNextBook}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-5 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+            >
+              繼續上架下一本書
+            </button>
           </div>
         </div>
-
-        <div className="flex flex-wrap items-center justify-end gap-3 border-t border-slate-100 pt-4">
-          <button
-            type="submit"
-            className="inline-flex items-center gap-2 rounded-2xl bg-[#2B7FA3] px-6 py-3 text-sm font-extrabold text-white shadow-md transition hover:bg-[#47A1BE]"
-          >
-            <CheckCircle2 className="h-4 w-4" />
-            確認上架至書籍圖鑑與商品列表
-          </button>
-        </div>
-      </form>
-
-      {/* Architecture & API Integration Blueprint */}
-      <section className="rounded-3xl border border-slate-200 bg-slate-50/90 p-5">
-        <div className="flex items-center gap-2 text-sm font-extrabold text-slate-800">
-          <Cpu className="h-4 w-4 text-[#2B7FA3]" />
-          未來外部 API 與後端串接架構狀態（已於程式碼預留介面）
-        </div>
-        <div className="mt-3 grid gap-3 sm:grid-cols-3">
-          {[
-            {
-              name: bookRecognitionService.visionProvider.providerName,
-              desc: "已定義 VisionOcrProvider 介面，未來可替換為 Google Cloud Vision TEXT_DETECTION。",
-            },
-            {
-              name: bookRecognitionService.googleBooksProvider.providerName,
-              desc: "已定義 GoogleBooksProvider 介面，未來可依書名或 ISBN 取得官方封面與摘要。",
-            },
-            {
-              name: bookRecognitionService.isbnProvider.providerName,
-              desc: "已定義 IsbnLookupProvider 介面，協助比對各版次並整合 Supabase Storage。",
-            },
-          ].map((item) => (
-            <div
-              key={item.name}
-              className="rounded-2xl border border-slate-200 bg-white p-3.5 text-xs"
-            >
-              <span className="inline-block rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800 border border-amber-200">
-                尚未連線（示範模式）
-              </span>
-              <p className="mt-1.5 font-bold text-slate-900">{item.name}</p>
-              <p className="mt-1 text-slate-500">{item.desc}</p>
-            </div>
-          ))}
-        </div>
-      </section>
+      )}
     </div>
   );
 }
 
-function SellPageContent() {
+function SellPageInner() {
   const searchParams = useSearchParams();
-  const prefillBookId = searchParams.get("bookId");
   const { books } = useRebook();
-  const prefilledBook = prefillBookId
-    ? books.find((b) => b.id === prefillBookId)
+  const bookIdParam = searchParams.get("bookId");
+  const courseIdParam = searchParams.get("courseId") ?? undefined;
+  const prefilledBook = bookIdParam
+    ? books.find((b) => b.id === bookIdParam)
     : undefined;
 
-  return <SellPageForm key={prefilledBook?.id ?? "new"} prefilledBook={prefilledBook} />;
+  return (
+    <SellPageWizard
+      key={`${prefilledBook?.id ?? "new"}-${courseIdParam ?? "none"}`}
+      prefilledBook={prefilledBook}
+      prefilledCourseId={courseIdParam}
+    />
+  );
 }
 
 export default function SellPage() {
   return (
     <Suspense
       fallback={
-        <div className="mx-auto max-w-5xl px-4 py-12 text-center text-sm text-slate-500">
-          載入 AI 智慧上架介面中...
+        <div className="mx-auto max-w-4xl px-4 py-12 text-center text-sm text-slate-500">
+          正在載入智慧上架工具...
         </div>
       }
     >
-      <SellPageContent />
+      <SellPageInner />
     </Suspense>
   );
 }

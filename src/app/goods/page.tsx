@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useChat } from "@/context/ChatContext";
 import {
   ArrowLeft,
   ChevronLeft,
@@ -250,6 +252,8 @@ function GoodListCard({
 }
 
 export default function GoodsPage() {
+  const router = useRouter();
+  const { openConversationWithSeller } = useChat();
   // 頁面記憶體狀態（重新整理後會還原為初始 GOODS）
   const [route, setRoute] = useState<HashRoute>({ view: "home" });
   const [goodsList, setGoodsList] = useState<GoodItem[]>(() =>
@@ -865,7 +869,27 @@ export default function GoodsPage() {
                       <div className="grid grid-cols-2 gap-3">
                         <button
                           type="button"
-                          onClick={() => setContactOpen(true)}
+                          onClick={async () => {
+                            const sellerName = seller?.name ?? "中原賣家";
+                            const conv = await openConversationWithSeller({
+                              seller: {
+                                id: activeGood.sellerId,
+                                name: sellerName,
+                                avatar: sellerName.charAt(0),
+                              },
+                              product: {
+                                id: activeGood.id,
+                                title: activeGood.title,
+                                price: activeGood.price,
+                                url: `/goods#good-${activeGood.id}`,
+                              },
+                            });
+                            if (conv) {
+                              router.push(`/chat?roomId=${encodeURIComponent(conv.id)}`);
+                            } else {
+                              setContactOpen(true);
+                            }
+                          }}
                           className="inline-flex items-center justify-center gap-2 rounded-xl border-[1.5px] px-4 py-3 text-sm font-bold transition hover:opacity-90"
                           style={{
                             background: "#fff",
@@ -874,7 +898,7 @@ export default function GoodsPage() {
                           }}
                         >
                           <MessageCircle className="h-4 w-4" />
-                          聯絡賣家
+                          聊聊
                         </button>
 
                         <button

@@ -11,7 +11,7 @@ import { GradeLevel } from "@/types/rebook";
 const GRADES: GradeLevel[] = ["大一", "大二", "大三", "大四"];
 
 export function CourseBrowserSection() {
-  const { books } = useRebook();
+  const { books, listings } = useRebook();
   const [collegeId, setCollegeId] = useState<string>("all");
   const [departmentId, setDepartmentId] = useState<string>("all");
   const [grade, setGrade] = useState<string>("all");
@@ -66,12 +66,15 @@ export function CourseBrowserSection() {
     return Array.from(groups.entries());
   }, [filteredCourses]);
 
-  const countMatchingBooks = (course: CourseItem) =>
+  const getMatchingBooks = (course: CourseItem) =>
     books.filter(
       (b) =>
-        b.departmentId === course.departmentId &&
-        b.courseName.toLowerCase().includes(course.courseName.slice(0, 2).toLowerCase())
-    ).length;
+        (b.courseIds?.includes(course.id) ?? false) ||
+        (b.departmentId === course.departmentId &&
+          b.courseName.toLowerCase().includes(course.courseName.slice(0, 2).toLowerCase()))
+    );
+
+  const countMatchingBooks = (course: CourseItem) => getMatchingBooks(course).length;
 
   const resetFilters = () => {
     setCollegeId("all");
@@ -312,9 +315,52 @@ export function CourseBrowserSection() {
               )}
             </dl>
 
+            {/* 對應此課程的教科書清單 */}
+            <div className="mt-4">
+              <p className="mb-2 text-xs font-bold text-slate-700">
+                本課程已歸類教材（{getMatchingBooks(activeCourse).length} 本）
+              </p>
+              {getMatchingBooks(activeCourse).length > 0 ? (
+                <div className="max-h-44 space-y-2 overflow-y-auto pr-1">
+                  {getMatchingBooks(activeCourse).map((book) => {
+                    const activeListings = listings.filter(
+                      (l) => l.bookId === book.id && l.isAvailable
+                    );
+                    const minPrice =
+                      activeListings.length > 0
+                        ? Math.min(...activeListings.map((l) => l.price))
+                        : null;
+                    return (
+                      <Link
+                        key={book.id}
+                        href={`/books/${book.id}`}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-[#DCECEF] bg-white px-3 py-2 text-xs transition hover:border-[#2B7FA3]"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate font-bold text-slate-900">{book.title}</p>
+                          <p className="truncate text-[11px] text-slate-500">
+                            {book.author} · ISBN {book.isbn}
+                          </p>
+                        </div>
+                        <span className="shrink-0 rounded-full bg-[#e1e9dd] px-2 py-0.5 text-[11px] font-bold text-[#4c6a47]">
+                          {activeListings.length > 0
+                            ? `${activeListings.length} 本在售 · ${minPrice === 0 ? "免費" : `NT$${minPrice}`}`
+                            : "暫無在售"}
+                        </span>
+                      </Link>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="rounded-xl border border-dashed border-[#DCECEF] bg-white p-3 text-center text-xs text-slate-500">
+                  目前尚未有此課程的教材紀錄，歡迎成為第一位上架這門課用書的同學！
+                </p>
+              )}
+            </div>
+
             <div className="mt-4 flex flex-wrap gap-2">
               <Link
-                href="/sell"
+                href={`/sell?courseId=${encodeURIComponent(activeCourse.id)}`}
                 className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#2B7FA3] px-4 py-2.5 text-xs font-bold text-white transition hover:bg-[#7FA9E8]"
               >
                 <PlusCircle className="h-4 w-4" />

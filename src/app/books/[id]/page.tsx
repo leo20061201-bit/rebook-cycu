@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import {
   ArrowLeft,
   BellPlus,
@@ -13,6 +13,7 @@ import {
   Gift,
   Library,
   MapPin,
+  MessageCircle,
   PlusCircle,
   RefreshCw,
   Repeat,
@@ -22,6 +23,7 @@ import {
 } from "lucide-react";
 import { CYCU_COLLEGES, CYCU_DEPARTMENTS } from "@/data/mockCatalog";
 import { useRebook } from "@/context/RebookContext";
+import { useChat } from "@/context/ChatContext";
 import { BookCoverArt } from "@/components/BookCoverArt";
 import { BookingModal } from "@/components/BookingModal";
 import { WishlistModal } from "@/components/WishlistModal";
@@ -40,7 +42,10 @@ const MEETUP_LOCATIONS: MeetupLocation[] = [
 
 export default function BookDetailPage() {
   const params = useParams<{ id: string }>();
+  const router = useRouter();
   const { books, listings, collectionIds, toggleCollect } = useRebook();
+  const { openConversationWithSeller } = useChat();
+  const [openingChatListingId, setOpeningChatListingId] = useState<string | null>(null);
 
   const [selectedLocation, setSelectedLocation] = useState<string>("all");
   const [selectedMode, setSelectedMode] = useState<ListingMode | "all">("all");
@@ -527,14 +532,46 @@ export default function BookDetailPage() {
                     </span>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => setBookingListing(listing)}
-                    className="inline-flex items-center gap-1.5 rounded-2xl bg-[#2B7FA3] px-5 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-[#47A1BE]"
-                  >
-                    <ShieldCheck className="h-4 w-4" />
-                    選擇並預約面交
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={openingChatListingId === listing.id}
+                      onClick={async () => {
+                        setOpeningChatListingId(listing.id);
+                        const conv = await openConversationWithSeller({
+                          seller: {
+                            id: listing.sellerId,
+                            name: listing.sellerName,
+                            avatar: listing.sellerName.slice(0, 1),
+                          },
+                          product: {
+                            id: book.id,
+                            title: book.title,
+                            price: listing.price,
+                            imageUrl: book.coverUrl,
+                            url: `/books/${book.id}`,
+                          },
+                        });
+                        setOpeningChatListingId(null);
+                        if (conv) {
+                          router.push(`/chat?roomId=${encodeURIComponent(conv.id)}`);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-2xl border border-[#2B7FA3]/35 bg-[#E8F5F8] px-4 py-2.5 text-sm font-bold text-[#2B7FA3] transition hover:bg-[#d8eaf5] disabled:opacity-60"
+                    >
+                      <MessageCircle className="h-4 w-4" />
+                      聊聊
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setBookingListing(listing)}
+                      className="inline-flex items-center gap-1.5 rounded-2xl bg-[#2B7FA3] px-5 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-[#47A1BE]"
+                    >
+                      <ShieldCheck className="h-4 w-4" />
+                      選擇並預約面交
+                    </button>
+                  </div>
                 </div>
               </div>
             ))}

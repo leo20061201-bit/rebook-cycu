@@ -12,10 +12,12 @@ import {
   Edit3,
   ExternalLink,
   HeartHandshake,
+  MessageCircle,
   Star,
   Trash2,
 } from "lucide-react";
 import { useRebook } from "@/context/RebookContext";
+import { useChat } from "@/context/ChatContext";
 import { CYCU_DEPARTMENTS } from "@/data/mockCatalog";
 import { BookCoverArt } from "@/components/BookCoverArt";
 import { WishlistModal } from "@/components/WishlistModal";
@@ -36,6 +38,12 @@ export default function ProfilePage() {
     removeWishlistItem,
     updateProfile,
   } = useRebook();
+  const {
+    conversations,
+    unreadTotal,
+    getUnreadForConversation,
+    getOtherParticipant,
+  } = useChat();
 
   const [editing, setEditing] = useState(false);
   const [nickname, setNickname] = useState(profile.nickname);
@@ -217,6 +225,83 @@ export default function ProfilePage() {
               </p>
             </div>
           </div>
+        </section>
+
+        {/* 我的聊聊 */}
+        <section className="rounded-[30px] border border-[#DCECEF] bg-white p-5 shadow-[0_1px_2px_rgba(35,45,61,0.06),0_8px_24px_-12px_rgba(35,45,61,0.25)] sm:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="inline-flex items-center gap-2 text-[19px] font-extrabold text-[#243B4A]">
+                <MessageCircle className="h-5 w-5 text-[#2B7FA3]" />
+                我的聊聊
+                {unreadTotal > 0 && (
+                  <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-[#ec6a5a] px-1.5 text-[11px] font-extrabold text-white">
+                    {unreadTotal} 則未讀
+                  </span>
+                )}
+              </h2>
+              <p className="text-xs text-[#5F7785]">
+                查看所有買賣雙方的即時聊聊紀錄與未讀訊息，點擊即可進入聊天室。
+              </p>
+            </div>
+            <Link
+              href="/chat"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#2B7FA3] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#1e5bb8]"
+            >
+              <MessageCircle className="h-3.5 w-3.5" />
+              開啟聊聊視窗
+            </Link>
+          </div>
+
+          {conversations.length > 0 ? (
+            <div className="mt-4 grid gap-2.5 sm:grid-cols-2">
+              {conversations.map((conv) => {
+                const other = getOtherParticipant(conv);
+                const unread = getUnreadForConversation(conv);
+                return (
+                  <Link
+                    key={conv.id}
+                    href={`/chat?roomId=${encodeURIComponent(conv.id)}`}
+                    className="flex items-center gap-3 rounded-2xl border border-[#DCECEF] bg-[#F7FBFC] p-3.5 transition hover:border-[#2B7FA3]/50 hover:bg-white"
+                  >
+                    <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#2B7FA3] text-sm font-extrabold text-white">
+                      {other.avatar}
+                      {unread > 0 && (
+                        <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-[#ec6a5a] px-1 text-[10px] font-extrabold text-white">
+                          {unread}
+                        </span>
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate text-sm font-extrabold text-[#243B4A]">
+                          {other.name}
+                        </span>
+                        <span className="shrink-0 text-[10px] text-[#5F7785]">
+                          {new Date(conv.lastMessageAt).toLocaleTimeString("zh-TW", {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
+                        </span>
+                      </div>
+                      {conv.activeProduct && (
+                        <p className="truncate text-[11px] font-bold text-[#2B7FA3]">
+                          討論商品：{conv.activeProduct.title}
+                        </p>
+                      )}
+                      <p className="truncate text-xs text-[#5F7785]">
+                        {conv.lastMessagePreview || "點擊進入對話"}
+                      </p>
+                    </div>
+                  </Link>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="mt-4 rounded-2xl border border-dashed border-[#DCECEF] bg-[#F7FBFC] p-6 text-center text-xs text-[#5F7785]">
+              目前尚無聊聊對話紀錄，逛逛書籍或二手好物時點擊「聊聊」即可開始傳訊！
+            </div>
+          )}
         </section>
 
         {/* Collection Progress & My Collected Cards */}

@@ -16,6 +16,7 @@ import {
   INITIAL_USER_PROFILE,
   INITIAL_WISHLIST,
 } from "@/data/mockCatalog";
+import { normalizeIsbn } from "@/lib/isbn";
 import {
   BookCard,
   BookCondition,
@@ -51,9 +52,11 @@ interface CreateListingInput {
   departmentId: string;
   grade: GradeLevel;
   courseName: string;
+  courseIds?: string[];
   instructor: string;
   newBookPrice: number;
   coverUrl?: string;
+  images?: string[];
   mode: ListingMode;
   price: number;
   condition: BookCondition;
@@ -324,54 +327,72 @@ export function RebookProvider({ children }: { children: React.ReactNode }) {
 
   const createListingWithBook = (input: CreateListingInput) => {
     const today = new Date().toISOString().slice(0, 10);
+    const norm = normalizeIsbn(input.isbn);
+    const normalizedIsbn13 = norm.isbn13 ?? input.isbn.replace(/[^0-9Xx]/g, "");
+
     const matchedExisting =
       (input.existingBookId &&
         state.books.find((b) => b.id === input.existingBookId)) ||
-      state.books.find(
-        (b) =>
-          b.isbn.replace(/-/g, "") === input.isbn.replace(/-/g, "") ||
-          b.title.trim() === input.title.trim()
-      );
+      state.books.find((b) => {
+        const bClean = b.isbn.replace(/[^0-9Xx]/g, "").toUpperCase();
+        if (normalizedIsbn13 && bClean && bClean === normalizedIsbn13) return true;
+        if (norm.isbn10 && bClean && bClean === norm.isbn10) return true;
+        return !normalizedIsbn13 && b.title.trim() === input.title.trim();
+      });
 
-    const book: BookCard =
-      matchedExisting ??
-      {
-        id: `book-custom-${Date.now().toString().slice(-6)}`,
-        catalogCode: `CYCU-${input.departmentId.toUpperCase()}-${Math.floor(
-          100 + Math.random() * 899
-        )}`,
-        title: input.title,
-        author: input.author,
-        isbn: input.isbn,
-        publisher: input.publisher,
-        edition: input.edition,
-        publishYear: input.publishYear,
-        collegeId: input.collegeId,
-        departmentId: input.departmentId,
-        grade: input.grade,
-        courseName: input.courseName,
-        instructor: input.instructor,
-        coverUrl: input.coverUrl,
-        coverPalette: {
-          bgFrom: "#2B7FA3",
-          bgTo: "#0EA5E9",
-          badge: input.mode === "免費捐贈" ? "循環贈書" : "新上架書籍",
-        },
-        newBookPrice: input.newBookPrice,
-        libraryHolding: {
-          branch: "中原大學 張靜愚紀念圖書館",
-          callNumber: "待館藏比對（示範資料）",
-          totalCopies: 1,
-          availableCopies: 1,
-          statusText: "示範模擬資料（尚未串接圖書館）",
-          locationNote: "待與校方館藏系統同步",
-        },
-        tags: [input.grade, input.mode === "免費捐贈" ? "愛心捐贈" : "校友流轉"],
-      };
+    const mergedCourseIds = Array.from(
+      new Set([
+        ...(matchedExisting?.courseIds ?? []),
+        ...(input.courseIds ?? []),
+      ])
+    );
+
+    const book: BookCard = matchedExisting
+      ? {
+          ...matchedExisting,
+          courseIds: mergedCourseIds,
+          coverUrl: matchedExisting.coverUrl || input.coverUrl,
+        }
+      : {
+          id: `book-custom-${Date.now().toString().slice(-6)}`,
+          catalogCode: `CYCU-${input.departmentId.toUpperCase()}-${Math.floor(
+            100 + Math.random() * 899
+          )}`,
+          title: input.title,
+          author: input.author,
+          isbn: normalizedIsbn13 || input.isbn,
+          isbn10: norm.isbn10 ?? undefined,
+          publisher: input.publisher,
+          edition: input.edition,
+          publishYear: input.publishYear,
+          collegeId: input.collegeId,
+          departmentId: input.departmentId,
+          grade: input.grade,
+          courseName: input.courseName,
+          courseIds: mergedCourseIds,
+          instructor: input.instructor,
+          coverUrl: input.coverUrl,
+          coverPalette: {
+            bgFrom: "#2B7FA3",
+            bgTo: "#0EA5E9",
+            badge: input.mode === "免費捐贈" ? "循環贈書" : "新上架書籍",
+          },
+          newBookPrice: input.newBookPrice,
+          libraryHolding: {
+            branch: "中原大學 張靜愚紀念圖書館",
+            callNumber: "待館藏比對（示範資料）",
+            totalCopies: 1,
+            availableCopies: 1,
+            statusText: "示範模擬資料（尚未串接圖書館）",
+            locationNote: "待與校方館藏系統同步",
+          },
+          tags: [input.grade, input.mode === "免費捐贈" ? "愛心捐贈" : "校友流轉"],
+        };
 
     const listing: BookListing = {
       id: `list-${Date.now().toString().slice(-6)}`,
       bookId: book.id,
+      courseId: input.courseIds?.[0],
       sellerId: state.profile.id,
       sellerName: state.profile.nickname,
       sellerDepartment: state.profile.studentLabel,
@@ -383,6 +404,7 @@ export function RebookProvider({ children }: { children: React.ReactNode }) {
       condition: input.condition,
       notesLevel: input.notesLevel,
       bonusMaterials: input.bonusMaterials,
+      images: input.images,
       meetupLocations: input.meetupLocations,
       meetupDateRange: input.meetupDateRange,
       meetupTimeSlots: input.meetupTimeSlots,
@@ -409,9 +431,13 @@ export function RebookProvider({ children }: { children: React.ReactNode }) {
         return w;
       });
 
+      const nextBooks = matchedExisting
+        ? prev.books.map((b) => (b.id === matchedExisting.id ? book : b))
+        : [book, ...prev.books];
+
       return {
         ...prev,
-        books: matchedExisting ? prev.books : [book, ...prev.books],
+        books: nextBooks,
         listings: [listing, ...prev.listings],
         wishlist: updatedWishlist,
       };

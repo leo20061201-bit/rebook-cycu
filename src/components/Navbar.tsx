@@ -19,6 +19,7 @@ import {
   AlertTriangle,
 } from "lucide-react";
 import { useRebook } from "@/context/RebookContext";
+import { useChat } from "@/context/ChatContext";
 
 const MAIN_NAV_ITEMS = [
   { href: "/", matchPath: "/", label: "首頁", shortLabel: "首頁", icon: Home },
@@ -34,6 +35,7 @@ export function Navbar() {
   const pathname = usePathname();
   const router = useRouter();
   const { transactions, toasts, dismissToast } = useRebook();
+  const { unreadTotal } = useChat();
 
   useEffect(() => {
     const checkHashRedirect = () => {
@@ -141,6 +143,15 @@ export function Navbar() {
                       }
                     >
                       {activeTxCount}
+                    </span>
+                  )}
+                  {item.href === "/profile" && unreadTotal > 0 && (
+                    <span
+                      className="ml-0.5 inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-1 text-[11px] font-bold text-white"
+                      style={{ background: "var(--coral)" }}
+                      title={`${unreadTotal} 則未讀聊聊`}
+                    >
+                      {unreadTotal}
                     </span>
                   )}
                 </Link>

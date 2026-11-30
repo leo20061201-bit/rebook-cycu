@@ -45,6 +45,7 @@ export interface BookCard {
   subtitle?: string;
   author: string;
   isbn: string;
+  isbn10?: string;
   publisher: string;
   edition: string;
   publishYear: number;
@@ -52,8 +53,10 @@ export interface BookCard {
   departmentId: string;
   grade: GradeLevel;
   courseName: string;
+  courseIds?: string[];
   instructor: string;
   coverUrl?: string;
+  isVerified?: boolean;
   coverPalette: {
     bgFrom: string;
     bgTo: string;
@@ -67,6 +70,7 @@ export interface BookCard {
 export interface BookListing {
   id: string;
   bookId: string;
+  courseId?: string;
   sellerId: string;
   sellerName: string;
   sellerDepartment: string;
@@ -78,6 +82,7 @@ export interface BookListing {
   condition: BookCondition;
   notesLevel: NotesLevel;
   bonusMaterials?: string;
+  images?: string[];
   meetupLocations: MeetupLocation[];
   meetupDateRange: string;
   meetupTimeSlots: string[];
@@ -161,4 +166,119 @@ export interface RecognitionCandidate {
   confidence: number;
   ocrExtractedLines: string[];
   sourceLabel: string;
+}
+
+export type DbListingCondition = "brand_new" | "like_new" | "good" | "acceptable";
+export type DbNotesLevel = "none" | "light" | "moderate" | "heavy";
+
+export const CONDITION_TO_DB: Record<BookCondition, DbListingCondition> = {
+  全新: "brand_new",
+  近全新: "like_new",
+  良好: "good",
+  普通: "acceptable",
+};
+
+export const NOTES_TO_DB: Record<NotesLevel, DbNotesLevel> = {
+  無筆記無畫線: "none",
+  少量重點畫線: "light",
+  完整課堂筆記: "moderate",
+  "含考古題／補充講義": "heavy",
+};
+
+export interface CourseOption {
+  id: string;
+  collegeId: string;
+  departmentId: string;
+  departmentName: string;
+  departmentShort: string;
+  courseCode?: string;
+  courseName: string;
+  professor?: string;
+  grade: GradeLevel;
+  isGeneral?: boolean;
+}
+
+export interface BookCourseLink {
+  bookId: string;
+  courseId: string;
+  departmentId: string;
+  courseName: string;
+  professor?: string;
+  usageCount: number;
+}
+
+export interface BookLookupResponse {
+  found: boolean;
+  source: "catalog_db" | "google_books" | "open_library" | "not_found";
+  normalizedIsbn13: string | null;
+  normalizedIsbn10: string | null;
+  existingBookId?: string;
+  book?: {
+    title: string;
+    author: string;
+    publisher: string;
+    edition: string;
+    publishYear: number;
+    isbn13: string;
+    isbn10?: string;
+    coverUrl?: string;
+    isVerified?: boolean;
+  };
+  matchedCourses: Array<CourseOption & { usageCount: number; matchReason: "catalog_history" | "keyword_match" }>;
+  message?: string;
+}
+
+export interface ChatProductInfo {
+  id: string;
+  title: string;
+  price: number;
+  imageUrl?: string;
+  url: string;
+}
+
+export type ChatMessageType = "text" | "image" | "product_card";
+
+export interface ChatMessage {
+  id: string;
+  conversationId: string;
+  senderId: string;
+  senderName: string;
+  senderAvatar: string;
+  messageType: ChatMessageType;
+  content: string;
+  imageUrl?: string;
+  productSnapshot?: ChatProductInfo;
+  isRead: boolean;
+  createdAt: string;
+}
+
+export interface ChatConversation {
+  id: string;
+  participantA: string;
+  participantB: string;
+  participantAName: string;
+  participantAAvatar: string;
+  participantBName: string;
+  participantBAvatar: string;
+  activeProduct?: ChatProductInfo;
+  lastMessagePreview: string;
+  lastMessageAt: string;
+  unreadForA: number;
+  unreadForB: number;
+}
+
+export interface ChatBlockEntry {
+  blockerId: string;
+  blockedId: string;
+  createdAt: string;
+}
+
+export interface ChatReportEntry {
+  id: string;
+  conversationId?: string;
+  reporterId: string;
+  reportedId: string;
+  reason: string;
+  detail?: string;
+  createdAt: string;
 }

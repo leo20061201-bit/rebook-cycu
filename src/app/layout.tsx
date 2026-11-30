@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import { RebookProvider } from "@/context/RebookContext";
+import { ChatProvider } from "@/context/ChatContext";
 import { Navbar } from "@/components/Navbar";
 import { Footer } from "@/components/Footer";
 
@@ -30,9 +31,11 @@ export default function RootLayout({
         style={{ background: "var(--bg)", color: "var(--text-main)", fontFamily: "var(--font-sans)" }}
       >
         <RebookProvider>
-          <Navbar />
-          <main className="flex-1 pb-24 md:pb-12">{children}</main>
-          <Footer />
+          <ChatProvider>
+            <Navbar />
+            <main className="flex-1 pb-24 md:pb-12">{children}</main>
+            <Footer />
+          </ChatProvider>
         </RebookProvider>
       </body>
     </html>
