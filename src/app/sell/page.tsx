@@ -24,6 +24,7 @@ import {
   CoverCandidate,
   CoverPhotoRecognizer,
 } from "@/components/CoverPhotoRecognizer";
+import { BookstorePriceCompare } from "@/components/BookstorePriceCompare";
 import { CourseMultiSelector } from "@/components/CourseMultiSelector";
 import { IsbnBarcodeScanner } from "@/components/IsbnBarcodeScanner";
 import { useRebook } from "@/context/RebookContext";
@@ -122,6 +123,9 @@ function SellPageWizard({
   const [newBookPrice, setNewBookPrice] = useState<number>(
     prefilledBook?.newBookPrice ?? 680
   );
+  const [marketLowestPrice, setMarketLowestPrice] = useState<number | null>(null);
+  const [marketLowestStore, setMarketLowestStore] = useState<string | null>(null);
+  const [priceManuallyEdited, setPriceManuallyEdited] = useState(false);
 
   // Step 2: 系所與多課程歸類
   const [departmentId, setDepartmentId] = useState<string>(
@@ -205,6 +209,23 @@ function SellPageWizard({
     const cover = fallback.candidate?.coverUrl || fallback.photo;
     if (cover) setCoverUrl(cover);
     return Boolean(fallback.candidate);
+  };
+
+  const handleLowestPriceFound = (lowest: number, storeName: string) => {
+    setMarketLowestPrice(lowest);
+    setMarketLowestStore(storeName);
+    setNewBookPrice(lowest);
+    if (!priceManuallyEdited) {
+      const ratio =
+        condition === "全新"
+          ? 0.75
+          : condition === "近全新"
+            ? 0.6
+            : condition === "良好"
+              ? 0.5
+              : 0.4;
+      setPrice(Math.round(lowest * ratio));
+    }
   };
 
   const applyConditionSuggestion = (suggestion?: AiConditionSuggestion) => {
@@ -1104,6 +1125,14 @@ function SellPageWizard({
             </div>
           </div>
 
+          {/* 各大書店即時比價 */}
+          <BookstorePriceCompare
+            isbn={isbn}
+            title={title}
+            referenceListPrice={newBookPrice}
+            onLowestPriceFound={handleLowestPriceFound}
+          />
+
           {/* 中原大學「系所 / 課程」智慧歸類 */}
           <CourseMultiSelector
             allCourses={allCourses}
@@ -1192,32 +1221,64 @@ function SellPageWizard({
                   免費捐贈給下一屆學弟妹（NT$ 0）
                 </div>
               ) : (
-                <div className="flex items-center gap-2">
-                  <input
-                    type="number"
-                    min={0}
-                    value={price}
-                    onChange={(e) => setPrice(Number(e.target.value))}
-                    className="w-full rounded-xl border border-[#DCECEF] bg-[#F7FBFC] px-3 py-2.5 text-sm font-bold text-slate-900 outline-none focus:border-[#2B7FA3]"
-                  />
-                  <div className="flex shrink-0 gap-1">
-                    {[0.5, 0.4, 0.3].map((ratio) => (
-                      <button
-                        key={ratio}
-                        type="button"
-                        onClick={() =>
-                          setPrice(Math.round((newBookPrice || 600) * ratio))
-                        }
-                        className="rounded-lg border border-[#DCECEF] bg-white px-2 py-2 text-[11px] font-bold text-slate-600 hover:border-[#2B7FA3]"
-                      >
-                        {ratio * 10}折
-                      </button>
-                    ))}
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="number"
+                      min={0}
+                      value={price}
+                      onChange={(e) => {
+                        setPriceManuallyEdited(true);
+                        setPrice(Number(e.target.value));
+                      }}
+                      className="min-w-[110px] flex-1 rounded-xl border border-[#DCECEF] bg-[#F7FBFC] px-3 py-2.5 text-sm font-bold text-slate-900 outline-none focus:border-[#2B7FA3]"
+                    />
+                    <div className="flex shrink-0 flex-wrap gap-1">
+                      {[
+                        { label: "全新 75折", ratio: 0.75 },
+                        { label: "九成新 6折", ratio: 0.6 },
+                        { label: "八成新 5折", ratio: 0.5 },
+                      ].map((preset) => (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          onClick={() => {
+                            setPriceManuallyEdited(true);
+                            setPrice(
+                              Math.round((marketLowestPrice ?? (newBookPrice || 600)) * preset.ratio)
+                            );
+                          }}
+                          className="rounded-lg border border-[#DCECEF] bg-white px-2 py-2 text-[11px] font-bold text-slate-600 hover:border-[#2B7FA3] hover:text-[#2B7FA3]"
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <span className="text-slate-500">
+                      {marketLowestPrice
+                        ? `市面最低新書價：${marketLowestStore ?? "通路"} NT$ ${marketLowestPrice}`
+                        : `參考新書原價：NT$ ${newBookPrice || 680}`}
+                    </span>
+                    {(marketLowestPrice ?? newBookPrice) > price && price > 0 && (
+                      <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 font-extrabold text-emerald-700">
+                        比市面最低價再省 ${(marketLowestPrice ?? newBookPrice) - price}
+                      </span>
+                    )}
                   </div>
                 </div>
               )}
             </div>
           </div>
+
+          <BookstorePriceCompare
+            isbn={isbn}
+            title={title}
+            referenceListPrice={newBookPrice}
+            onLowestPriceFound={handleLowestPriceFound}
+            compact
+          />
 
           {/* AI 書況推薦提示 */}
           {aiConditionInfo && (

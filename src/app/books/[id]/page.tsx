@@ -29,6 +29,7 @@ import {
   normalizeIsbn,
 } from "@/lib/isbn";
 import { BookCoverArt } from "@/components/BookCoverArt";
+import { BookstorePriceCompare } from "@/components/BookstorePriceCompare";
 import { BookingModal } from "@/components/BookingModal";
 import { WishlistModal } from "@/components/WishlistModal";
 import {
@@ -109,26 +110,6 @@ export default function BookDetailPage() {
     normalizedBookIsbn.valid && normalizedBookIsbn.isbn13
       ? normalizedBookIsbn.isbn13
       : null;
-  const bookstoreSearchKeyword = cleanIsbn13 ?? book.title;
-
-  const bookstoreLinks = [
-    {
-      name: "博客來",
-      url: `https://search.books.com.tw/search/query/key/${encodeURIComponent(bookstoreSearchKeyword)}/cat/all`,
-    },
-    {
-      name: "誠品線上",
-      url: `https://www.eslite.com/Search?keyword=${encodeURIComponent(bookstoreSearchKeyword)}`,
-    },
-    {
-      name: "金石堂",
-      url: `https://www.kingstone.com.tw/search/key/${encodeURIComponent(bookstoreSearchKeyword)}`,
-    },
-    {
-      name: "天瓏網路書店",
-      url: `https://www.tenlong.com.tw/search?keyword=${encodeURIComponent(bookstoreSearchKeyword)}`,
-    },
-  ];
 
   const libraryQuery = getLibrarySearchQuery(book);
   const cycuLibraryUrl = getCycuLibrarySearchUrl(libraryQuery);
@@ -343,7 +324,7 @@ export default function BookDetailPage() {
         </div>
 
         <div className="rounded-3xl border border-slate-200 bg-white p-5">
-          <div className="flex items-center justify-between gap-2">
+          <div className="mb-3 flex items-center justify-between gap-2">
             <h2 className="inline-flex items-center gap-2 text-base font-extrabold text-slate-900">
               <Store className="h-5 w-5 text-amber-600" />
               新書價格比較與外部書店查詢
@@ -352,24 +333,12 @@ export default function BookDetailPage() {
               參考定價 NT$ {book.newBookPrice}
             </span>
           </div>
-          <p className="mt-1.5 text-xs text-slate-500">
-            若校內暫時找不到合適版本，可先點擊下方外部書店透過 ISBN 快速比價新書。
-          </p>
-
-          <div className="mt-4 grid grid-cols-2 gap-2.5">
-            {bookstoreLinks.map((site) => (
-              <a
-                key={site.name}
-                href={site.url}
-                target="_blank"
-                rel="noreferrer"
-                className="flex items-center justify-between rounded-2xl border border-slate-200 bg-[#F7FBFC] px-3.5 py-2.5 text-xs font-bold text-slate-700 transition hover:border-[#2B7FA3]/40 hover:bg-white hover:text-[#2B7FA3]"
-              >
-                <span>{site.name}搜尋</span>
-                <ExternalLink className="h-3.5 w-3.5" />
-              </a>
-            ))}
-          </div>
+          <BookstorePriceCompare
+            isbn={cleanIsbn13 ?? undefined}
+            title={book.title}
+            referenceListPrice={book.newBookPrice}
+            compact
+          />
         </div>
       </section>
 
