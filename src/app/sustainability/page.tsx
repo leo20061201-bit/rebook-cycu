@@ -1,66 +1,115 @@
 "use client";
 
+import { useMemo, useState } from "react";
 import {
   BarChart3,
   BookCopy,
+  BookOpenCheck,
+  Calculator,
   CloudSun,
+  Database,
+  ExternalLink,
   FileSpreadsheet,
   Gift,
   Handshake,
+  Info,
   Leaf,
   RefreshCw,
+  Scale,
   TreePine,
 } from "lucide-react";
-import { SUSTAINABILITY_DEMO_BASELINE } from "@/data/mockCatalog";
+import { CYCU_COLLEGES, SUSTAINABILITY_DEMO_BASELINE } from "@/data/mockCatalog";
 import { useRebook } from "@/context/RebookContext";
+import {
+  calculateCarbonImpact,
+  SUSTAINABILITY_REFERENCES,
+  TEXTBOOK_CARBON_PROFILES,
+  TextbookCarbonProfile,
+} from "@/lib/sustainabilityModel";
+
+type DataScope = "live_only" | "with_demo_baseline";
 
 export default function SustainabilityPage() {
-  const { listings, transactions } = useRebook();
+  const { books, listings, transactions } = useRebook();
 
-  // Combine demo baseline with live prototype interactions
-  const sessionCompleted = transactions.filter(
-    (t) => t.status === "交易完成"
-  ).length;
-  const sessionDonations = listings.filter(
-    (l) => l.mode === "免費捐贈" && l.sellerId === "current-user"
-  ).length;
+  const [dataScope, setDataScope] = useState<DataScope>("with_demo_baseline");
+  const [profileId, setProfileId] =
+    useState<TextbookCarbonProfile["id"]>("standard");
+  const [simulatorCount, setSimulatorCount] = useState<number>(10);
 
-  const totalTraded =
-    SUSTAINABILITY_DEMO_BASELINE.totalTradedBooks + sessionCompleted;
-  const totalMatched =
-    SUSTAINABILITY_DEMO_BASELINE.totalMatchedPairs + transactions.length;
-  const totalDonated =
-    SUSTAINABILITY_DEMO_BASELINE.totalDonatedBooks + sessionDonations;
-  const totalReused =
-    SUSTAINABILITY_DEMO_BASELINE.totalReusedCycles +
-    sessionCompleted +
-    sessionDonations;
-  const paperSheetsSaved =
-    SUSTAINABILITY_DEMO_BASELINE.estimatedPaperSheetsSaved +
-    (sessionCompleted + sessionDonations) * 375;
-  const carbonSavedKg = Number(
-    (
-      SUSTAINABILITY_DEMO_BASELINE.estimatedCarbonSavedKg +
-      (sessionCompleted + sessionDonations) * 2.3
-    ).toFixed(1)
+  const activeProfile = useMemo(
+    () =>
+      TEXTBOOK_CARBON_PROFILES.find((p) => p.id === profileId) ??
+      TEXTBOOK_CARBON_PROFILES[1],
+    [profileId]
   );
 
+  // ── 真實平台即時紀錄（來自 RebookContext） ──
+  const liveCompletedCount = transactions.filter(
+    (t) => t.status === "交易完成"
+  ).length;
+  const liveActiveListingsCount = listings.filter((l) => l.isAvailable).length;
+  const liveDonatedCount = listings.filter((l) => l.mode === "免費捐贈").length;
+  const liveMatchedCount = transactions.length;
+  // 真實平台中已完成交易或已刊登捐贈/流通之實際書冊基數
+  const liveEffectiveReused =
+    liveCompletedCount + liveDonatedCount + Math.min(liveMatchedCount, liveActiveListingsCount);
+
+  const isLiveOnly = dataScope === "live_only";
+
+  const totalTraded = isLiveOnly
+    ? liveCompletedCount
+    : SUSTAINABILITY_DEMO_BASELINE.totalTradedBooks + liveCompletedCount;
+
+  const totalMatched = isLiveOnly
+    ? liveMatchedCount
+    : SUSTAINABILITY_DEMO_BASELINE.totalMatchedPairs + liveMatchedCount;
+
+  const totalDonated = isLiveOnly
+    ? liveDonatedCount
+    : SUSTAINABILITY_DEMO_BASELINE.totalDonatedBooks + liveDonatedCount;
+
+  const totalReused = isLiveOnly
+    ? liveEffectiveReused
+    : SUSTAINABILITY_DEMO_BASELINE.totalReusedCycles +
+      liveCompletedCount +
+      liveDonatedCount;
+
+  const impact = useMemo(
+    () => calculateCarbonImpact(totalReused, activeProfile),
+    [totalReused, activeProfile]
+  );
+
+  const simulatorImpact = useMemo(
+    () => calculateCarbonImpact(simulatorCount, activeProfile),
+    [simulatorCount, activeProfile]
+  );
+
+  // ── 每月循環書籍數 ──
   const monthlyCirculations = SUSTAINABILITY_DEMO_BASELINE.monthlyTrend.map(
     (m) => ({
       month: m.month,
       total: m.traded + m.donated,
     })
   );
+  const maxMonthly = Math.max(...monthlyCirculations.map((m) => m.total), 1);
 
-  const maxMonthly = Math.max(...monthlyCirculations.map((m) => m.total));
+  // ── 流通方式占比（依切換模式計算真實或示範比例） ──
+  const modeBreakdown = useMemo(() => {
+    if (!isLiveOnly) return SUSTAINABILITY_DEMO_BASELINE.modeBreakdown;
+    const sellCount = listings.filter((l) => l.mode === "出售").length;
+    const exchangeCount = listings.filter((l) => l.mode === "開放交換").length;
+    const donateCount = listings.filter((l) => l.mode === "免費捐贈").length;
+    return [
+      { name: "出售", books: sellCount, color: "#4EA8C9" },
+      { name: "交換", books: exchangeCount, color: "#F2C96B" },
+      { name: "捐贈", books: donateCount, color: "#E8928C" },
+    ];
+  }, [isLiveOnly, listings]);
 
-  const modeTotal = SUSTAINABILITY_DEMO_BASELINE.modeBreakdown.reduce(
-    (acc, cur) => acc + cur.books,
-    0
-  );
+  const modeTotal = modeBreakdown.reduce((acc, cur) => acc + cur.books, 0);
 
-  // Build SVG donut chart segments for 流通方式占比
-  const donutSegments = SUSTAINABILITY_DEMO_BASELINE.modeBreakdown.reduce<
+  const donutSegments = modeBreakdown.reduce<
     Array<{
       name: string;
       books: number;
@@ -70,64 +119,99 @@ export default function SustainabilityPage() {
       pct: number;
     }>
   >((acc, item) => {
-    const pct = item.books / modeTotal;
+    const safeTotal = modeTotal > 0 ? modeTotal : 1;
+    const pct = item.books / safeTotal;
     const circumference = 2 * Math.PI * 52;
     const strokeLen = pct * circumference;
     const prevOffset =
       acc.length > 0
         ? acc[acc.length - 1].dashOffset -
-          (acc[acc.length - 1].books / modeTotal) * circumference
+          (acc[acc.length - 1].books / safeTotal) * circumference
         : 0;
 
     acc.push({
       ...item,
-      pct: Math.round(pct * 100),
+      pct: modeTotal > 0 ? Math.round(pct * 100) : 0,
       dashArray: `${strokeLen} ${circumference - strokeLen}`,
       dashOffset: prevOffset,
     });
     return acc;
   }, []);
 
+  // ── 各學院書籍分布 ──
+  const collegeBreakdown = useMemo(() => {
+    if (!isLiveOnly) return SUSTAINABILITY_DEMO_BASELINE.collegeBreakdown;
+    const counts = new Map<string, number>();
+    for (const listing of listings) {
+      const book = books.find((b) => b.id === listing.bookId);
+      if (!book) continue;
+      counts.set(book.collegeId, (counts.get(book.collegeId) ?? 0) + 1);
+    }
+    return CYCU_COLLEGES.map((col, idx) => ({
+      name: col.name,
+      books: counts.get(col.id) ?? 0,
+      color:
+        SUSTAINABILITY_DEMO_BASELINE.collegeBreakdown[idx]?.color ?? "#4EA8C9",
+    })).sort((a, b) => b.books - a.books);
+  }, [isLiveOnly, books, listings]);
+
+  const maxCollegeBooks = Math.max(
+    ...collegeBreakdown.map((c) => c.books),
+    1
+  );
+
   const metricCards = [
     {
-      label: "全校累積交易書籍數量",
+      label: "完成交易書籍數量",
       value: `${totalTraded.toLocaleString()} 本`,
-      sub: "含歷屆流通書目（示範統計）",
+      sub: isLiveOnly
+        ? `真實系統已完成交易（目前架上尚有 ${liveActiveListingsCount} 筆）`
+        : "歷屆推估基準 + 本機實際交易",
+      badge: isLiveOnly ? "即時系統數據" : "基準 + 即時",
       icon: BookCopy,
       tone: "bg-[#E8F5F8] text-[#2B7FA3]",
     },
     {
-      label: "累積成功媒合數量",
+      label: "累積媒合／預約對數",
       value: `${totalMatched.toLocaleString()} 對`,
-      sub: "含本機原型新增預約",
+      sub: isLiveOnly
+        ? `真實預約紀錄共 ${liveMatchedCount} 筆`
+        : "含系統即時新增預約媒合",
+      badge: isLiveOnly ? "即時系統數據" : "基準 + 即時",
       icon: Handshake,
       tone: "bg-sky-50 text-sky-700",
     },
     {
-      label: "累積捐贈書籍數量",
+      label: "免費捐贈傳承書數",
       value: `${totalDonated.toLocaleString()} 本`,
-      sub: "學長姐免費傳承下一屆",
+      sub: isLiveOnly
+        ? `目前平台共有 ${liveDonatedCount} 筆免費贈書刊登`
+        : "學長姐免費傳承下一屆",
+      badge: isLiveOnly ? "即時系統數據" : "基準 + 即時",
       icon: Gift,
       tone: "bg-teal-50 text-teal-700",
     },
     {
-      label: "書籍重複利用次數",
-      value: `${totalReused.toLocaleString()} 次`,
-      sub: "平均每本教科書循環 1.3 次",
+      label: "納入減碳計算書冊總數",
+      value: `${totalReused.toLocaleString()} 本次`,
+      sub: `計入紙重約 ${impact.paperWeightKg.toLocaleString()} kg（每本 ${activeProfile.avgWeightKg} kg）`,
+      badge: "計算母數",
       icon: RefreshCw,
       tone: "bg-indigo-50 text-indigo-700",
     },
     {
-      label: "預估節省紙張數量",
-      value: `${paperSheetsSaved.toLocaleString()} 張`,
-      sub: `約少砍 ${(paperSheetsSaved / 8333).toFixed(1)} 棵大樹`,
+      label: "預估減少紙張消耗",
+      value: `${impact.paperSheetsSaved.toLocaleString()} 張`,
+      sub: `依每本等效 ${activeProfile.equivalentA4Sheets} 張 A4 估算（約 ${impact.treesEquivalentByPaper} 棵樹紙漿量）`,
+      badge: "依換算公式",
       icon: FileSpreadsheet,
       tone: "bg-emerald-50 text-emerald-700",
     },
     {
-      label: "預估減少碳排放量",
-      value: `${carbonSavedKg.toLocaleString()} kg CO₂e`,
-      sub: "依每本 2.3 kg 示範係數估算",
+      label: "預估避免碳排放量",
+      value: `${impact.totalCarbonKg.toLocaleString()} kg CO₂e`,
+      sub: `係數 ${activeProfile.breakdown.totalKgPerBook} kg/本（約 ${impact.treesAnnualOffset} 棵樹年吸碳量）`,
+      badge: "ISO 14067 / PCR 邊界",
       icon: CloudSun,
       tone: "bg-amber-50 text-amber-800",
     },
@@ -137,22 +221,152 @@ export default function SustainabilityPage() {
     <div className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
       {/* Header Banner */}
       <section className="rounded-3xl border border-teal-200 bg-gradient-to-br from-[#25759B] via-[#3AA0B8] to-[#5CC0B5] p-6 text-white shadow-md sm:p-8">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-bold backdrop-blur-xs">
-            <Leaf className="h-3.5 w-3.5 text-emerald-200" />
-            RE:BOOK 永續循環儀表板
-          </span>
-          <span className="rounded-full border border-amber-200/60 bg-amber-200/20 px-3 py-1 text-xs font-bold text-amber-100">
-            以下數據為示範模擬資料（非正式校方統計）
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-bold backdrop-blur-xs">
+              <Leaf className="h-3.5 w-3.5 text-emerald-200" />
+              RE:BOOK 永續減碳估算儀表板
+            </span>
+            <span className="rounded-full border border-white/30 bg-white/10 px-3 py-1 text-xs font-bold">
+              依據環境部 CFP_P_02／CFP-PCR 與文化部碳排框架建立
+            </span>
+          </div>
+
+          {/* 數據口徑切換 */}
+          <div className="inline-flex rounded-2xl bg-slate-900/20 p-1 text-xs font-bold backdrop-blur-xs">
+            <button
+              type="button"
+              onClick={() => setDataScope("with_demo_baseline")}
+              className={`rounded-xl px-3 py-1.5 transition ${
+                !isLiveOnly
+                  ? "bg-white text-[#25759B] shadow-xs"
+                  : "text-white/90 hover:text-white"
+              }`}
+            >
+              含校園規模推估基準
+            </button>
+            <button
+              type="button"
+              onClick={() => setDataScope("live_only")}
+              className={`rounded-xl px-3 py-1.5 transition ${
+                isLiveOnly
+                  ? "bg-white text-[#25759B] shadow-xs"
+                  : "text-white/90 hover:text-white"
+              }`}
+            >
+              僅看目前平台真實資料
+            </button>
+          </div>
         </div>
 
         <h1 className="mt-3 text-2xl font-black tracking-tight sm:text-3xl">
-          每一次校園二手書交接，都讓資源少一點浪費
+          每一次校園二手書交接，都有可追溯的減碳依據
         </h1>
-        <p className="mt-1.5 max-w-2xl text-sm text-sky-100">
-          呈現中原大學教科書於各月份循環書籍數與流通方式占比的示範成果。當你在原型中完成交易或上架捐贈書籍時，上方指標也會同步示範累計。
+        <p className="mt-1.5 max-w-3xl text-sm text-sky-50">
+          本頁將「目前平台真實流通紀錄（架上 {liveActiveListingsCount} 筆刊登、{liveMatchedCount} 筆媒合、{books.length} 筆書目）」與「生命週期減碳係數模型」透明拆解，避免無依據的虛構數字；可隨時切換僅查看真實資料或調整教科書規格係數。
         </p>
+      </section>
+
+      {/* 排放係數情境與生命週期階段拆解 */}
+      <section className="rounded-3xl border border-[#DCECEF] bg-white p-5 shadow-xs sm:p-6">
+        <div className="flex flex-col justify-between gap-3 border-b border-slate-100 pb-4 md:flex-row md:items-center">
+          <div>
+            <h2 className="inline-flex items-center gap-2 text-base font-extrabold text-[#243B4A]">
+              <Scale className="h-5 w-5 text-[#2B7FA3]" />
+              單本教科書生命週期減碳係數設定（單位：kg CO₂e / 本）
+            </h2>
+            <p className="mt-0.5 text-xs text-[#5F7785]">
+              參照環境部《紙製印刷品產品類別規則 CFP-PCR》與台灣開放資料係數（CFP_P_02），拆解「造紙原料＋印刷製程＋物流包材」三階段隱含碳排。
+            </p>
+          </div>
+          <span className="inline-flex items-center gap-1 rounded-full bg-[#E8F5F8] px-3 py-1 text-xs font-extrabold text-[#2B7FA3]">
+            目前採用：{activeProfile.breakdown.totalKgPerBook} kg CO₂e / 本
+          </span>
+        </div>
+
+        <div className="mt-4 grid gap-3 md:grid-cols-3">
+          {TEXTBOOK_CARBON_PROFILES.map((prof) => {
+            const selected = prof.id === activeProfile.id;
+            return (
+              <button
+                key={prof.id}
+                type="button"
+                onClick={() => setProfileId(prof.id)}
+                className={`rounded-2xl border p-4 text-left transition ${
+                  selected
+                    ? "border-[#2B7FA3] bg-[#F2FAFC] ring-1 ring-[#2B7FA3]"
+                    : "border-[#DCECEF] bg-white hover:border-[#47A1BE]"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-extrabold text-[#243B4A]">
+                    {prof.label}
+                  </span>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-xs font-black ${
+                      selected
+                        ? "bg-[#2B7FA3] text-white"
+                        : "bg-slate-100 text-slate-700"
+                    }`}
+                  >
+                    {prof.breakdown.totalKgPerBook} kg
+                  </span>
+                </div>
+                <p className="mt-1 text-xs text-[#5F7785]">{prof.description}</p>
+                <div className="mt-2.5 flex flex-wrap gap-1.5 text-[11px] font-semibold text-slate-600">
+                  <span className="rounded bg-white px-2 py-0.5 border border-slate-200">
+                    造紙 {prof.breakdown.paperAndPulpKg} kg
+                  </span>
+                  <span className="rounded bg-white px-2 py-0.5 border border-slate-200">
+                    印刷裝訂 {prof.breakdown.printingAndBindingKg} kg
+                  </span>
+                  <span className="rounded bg-white px-2 py-0.5 border border-slate-200">
+                    包材物流 {prof.breakdown.packagingAndLogisticsKg} kg
+                  </span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* 三階段累計減碳貢獻條 */}
+        <div className="mt-4 rounded-2xl bg-[#F7FBFC] p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-bold text-[#243B4A]">
+              依目前「{totalReused.toLocaleString()} 本次」計算之三階段減碳貢獻拆解：
+            </span>
+            <span className="font-mono font-bold text-[#2B7FA3]">
+              {impact.paperAndPulpKg} + {impact.printingAndBindingKg} +{" "}
+              {impact.packagingAndLogisticsKg} = {impact.totalCarbonKg} kg CO₂e
+            </span>
+          </div>
+          <div className="mt-2.5 grid gap-2 sm:grid-cols-3 text-xs">
+            <div className="rounded-xl border border-emerald-200 bg-white px-3 py-2">
+              <p className="text-[11px] font-semibold text-slate-500">
+                1. 紙漿與造紙原料避免碳排
+              </p>
+              <p className="mt-0.5 font-extrabold text-emerald-700">
+                {impact.paperAndPulpKg.toLocaleString()} kg CO₂e
+              </p>
+            </div>
+            <div className="rounded-xl border border-sky-200 bg-white px-3 py-2">
+              <p className="text-[11px] font-semibold text-slate-500">
+                2. 印刷油墨、裝訂與製程電力
+              </p>
+              <p className="mt-0.5 font-extrabold text-[#2B7FA3]">
+                {impact.printingAndBindingKg.toLocaleString()} kg CO₂e
+              </p>
+            </div>
+            <div className="rounded-xl border border-amber-200 bg-white px-3 py-2">
+              <p className="text-[11px] font-semibold text-slate-500">
+                3. 校內面交省去包材與貨運
+              </p>
+              <p className="mt-0.5 font-extrabold text-amber-700">
+                {impact.packagingAndLogisticsKg.toLocaleString()} kg CO₂e
+              </p>
+            </div>
+          </div>
+        </div>
       </section>
 
       {/* 6 KPI Cards */}
@@ -164,17 +378,22 @@ export default function SustainabilityPage() {
               key={card.label}
               className="rounded-3xl border border-[#DCECEF] bg-white p-5 shadow-xs"
             >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-[#5F7785]">
-                  {card.label}
-                </span>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-col gap-1">
+                  <span className="text-xs font-bold text-[#5F7785]">
+                    {card.label}
+                  </span>
+                  <span className="inline-flex w-fit rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+                    {card.badge}
+                  </span>
+                </div>
                 <div
-                  className={`flex h-9 w-9 items-center justify-center rounded-xl ${card.tone}`}
+                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${card.tone}`}
                 >
                   <Icon className="h-4 w-4" />
                 </div>
               </div>
-              <p className="mt-2 text-2xl font-black text-[#243B4A]">
+              <p className="mt-2.5 text-2xl font-black text-[#243B4A]">
                 {card.value}
               </p>
               <p className="mt-1 text-xs text-[#5F7785]">{card.sub}</p>
@@ -182,6 +401,126 @@ export default function SustainabilityPage() {
           );
         })}
       </section>
+
+      {/* 互動式減碳試算器 + 各學院分布 */}
+      <div className="grid gap-6 lg:grid-cols-2">
+        <section className="rounded-3xl border border-[#DCECEF] bg-white p-5 shadow-xs sm:p-6">
+          <h2 className="inline-flex items-center gap-2 text-base font-extrabold text-[#243B4A]">
+            <Calculator className="h-5 w-5 text-[#2B7FA3]" />
+            系學會／班級二手書流通減碳試算器
+          </h2>
+          <p className="mt-1 text-xs text-[#5F7785]">
+            輸入預計循環的教科書本數，依上方選定的教材係數（{activeProfile.label}）即時計算預期減碳效益。
+          </p>
+
+          <div className="mt-4 flex flex-wrap items-center gap-3 rounded-2xl bg-[#F7FBFC] p-4">
+            <label className="text-xs font-bold text-[#243B4A]">
+              預計循環書冊數量（本）：
+            </label>
+            <input
+              type="number"
+              min={1}
+              max={5000}
+              value={simulatorCount}
+              onChange={(e) =>
+                setSimulatorCount(Math.max(1, Number(e.target.value) || 1))
+              }
+              className="w-28 rounded-xl border border-[#DCECEF] bg-white px-3 py-2 text-sm font-black text-[#243B4A] outline-none focus:border-[#2B7FA3]"
+            />
+            <div className="flex flex-wrap gap-1.5">
+              {[5, 20, 50, 100].map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setSimulatorCount(preset)}
+                  className="rounded-lg border border-[#DCECEF] bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:border-[#2B7FA3] hover:text-[#2B7FA3]"
+                >
+                  {preset} 本
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="mt-4 grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
+            <div className="rounded-2xl border border-[#DCECEF] p-3">
+              <p className="text-[11px] text-[#5F7785]">總減碳量</p>
+              <p className="mt-1 text-base font-black text-emerald-700">
+                {simulatorImpact.totalCarbonKg} kg
+              </p>
+            </div>
+            <div className="rounded-2xl border border-[#DCECEF] p-3">
+              <p className="text-[11px] text-[#5F7785]">節省紙重</p>
+              <p className="mt-1 text-base font-black text-[#2B7FA3]">
+                {simulatorImpact.paperWeightKg} kg
+              </p>
+            </div>
+            <div className="rounded-2xl border border-[#DCECEF] p-3">
+              <p className="text-[11px] text-[#5F7785]">等效 A4 紙</p>
+              <p className="mt-1 text-base font-black text-[#243B4A]">
+                {simulatorImpact.paperSheetsSaved.toLocaleString()} 張
+              </p>
+            </div>
+            <div className="rounded-2xl border border-[#DCECEF] p-3">
+              <p className="text-[11px] text-[#5F7785]">林木年固碳</p>
+              <p className="mt-1 text-base font-black text-teal-700">
+                {simulatorImpact.treesAnnualOffset} 棵
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-3 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-[11px] text-amber-900">
+            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span>
+              計算公式：`減碳量 = 循環本數 × (造紙 {activeProfile.breakdown.paperAndPulpKg} + 印刷裝訂 {activeProfile.breakdown.printingAndBindingKg} + 包材物流 {activeProfile.breakdown.packagingAndLogisticsKg}) kg CO₂e`。
+            </span>
+          </div>
+        </section>
+
+        {/* 各學院書籍循環分布 */}
+        <section className="rounded-3xl border border-[#DCECEF] bg-white p-5 shadow-xs sm:p-6">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h2 className="inline-flex items-center gap-2 text-base font-extrabold text-[#243B4A]">
+                <Database className="h-5 w-5 text-[#2B7FA3]" />
+                各學院教科書流通分布
+              </h2>
+              <p className="text-xs text-[#5F7785]">
+                {isLiveOnly
+                  ? "即時統計目前平台架上刊登與書目所屬學院"
+                  : "中原大學九大學院推估流通結構（示範基準）"}
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-4 space-y-2.5">
+            {collegeBreakdown.slice(0, 6).map((col) => {
+              const widthPct = Math.max(
+                4,
+                Math.round((col.books / maxCollegeBooks) * 100)
+              );
+              return (
+                <div key={col.name} className="space-y-1">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-bold text-[#243B4A]">{col.name}</span>
+                    <span className="font-bold text-[#2B7FA3]">
+                      {col.books.toLocaleString()} 本
+                    </span>
+                  </div>
+                  <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
+                    <div
+                      className="h-full rounded-full transition-all"
+                      style={{
+                        width: `${widthPct}%`,
+                        backgroundColor: col.color,
+                      }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      </div>
 
       {/* Charts Row */}
       <div className="grid gap-6 lg:grid-cols-[1.25fr_1fr]">
@@ -191,10 +530,10 @@ export default function SustainabilityPage() {
             <div>
               <h2 className="inline-flex items-center gap-2 text-base font-extrabold text-[#243B4A]">
                 <BarChart3 className="h-5 w-5 text-[#2B7FA3]" />
-                每月循環書籍數（示範數據）
+                每月循環書籍數（開學季推估曲線）
               </h2>
               <p className="text-xs text-[#5F7785]">
-                統計各月份校內書籍流通總量，9 月開學季為循環高峰
+                反映大專校院 9 月開學季之二手教科書流通高峰情境（示範基準）
               </p>
             </div>
             <span className="inline-flex items-center gap-1.5 rounded-full bg-[#E8F5F8] px-2.5 py-1 text-[11px] font-bold text-[#2B7FA3]">
@@ -237,10 +576,10 @@ export default function SustainabilityPage() {
         <section className="rounded-3xl border border-[#DCECEF] bg-white p-5 shadow-xs sm:p-6">
           <h2 className="inline-flex items-center gap-2 text-base font-extrabold text-[#243B4A]">
             <TreePine className="h-5 w-5 text-[#3CAEA3]" />
-            流通方式占比（示範數據）
+            流通方式占比（{isLiveOnly ? "即時平台統計" : "示範基準"}）
           </h2>
           <p className="text-xs text-[#5F7785]">
-            統計平台書籍於出售、交換與免費捐贈之分布比例
+            統計書籍於出售、交換與免費捐贈之分布比例
           </p>
 
           <div className="mt-5 flex flex-col items-center gap-5 sm:flex-row">
@@ -262,7 +601,7 @@ export default function SustainabilityPage() {
               </svg>
               <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
                 <span className="text-[10px] font-bold text-[#5F7785]">
-                  示範總計
+                  {isLiveOnly ? "目前架上" : "基準總計"}
                 </span>
                 <span className="text-lg font-black text-[#243B4A]">
                   {modeTotal} 本
@@ -294,6 +633,51 @@ export default function SustainabilityPage() {
           </div>
         </section>
       </div>
+
+      {/* 官方參考文獻與資料依據 */}
+      <section className="rounded-3xl border border-[#DCECEF] bg-white p-5 shadow-xs sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4">
+          <div>
+            <h2 className="inline-flex items-center gap-2 text-base font-extrabold text-[#243B4A]">
+              <BookOpenCheck className="h-5 w-5 text-[#2B7FA3]" />
+              減碳量估算方法學與官方參考文獻
+            </h2>
+            <p className="mt-0.5 text-xs text-[#5F7785]">
+              本儀表板之係數拆解、宣告單位與溫室氣體盤查邊界，參考下列臺灣官方環境部與文化部公開平台資料：
+            </p>
+          </div>
+        </div>
+
+        <div className="mt-4 grid gap-3 md:grid-cols-2">
+          {SUSTAINABILITY_REFERENCES.map((ref, idx) => (
+            <a
+              key={ref.id}
+              href={ref.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="group flex flex-col justify-between rounded-2xl border border-[#DCECEF] bg-[#F7FBFC] p-4 transition hover:border-[#2B7FA3] hover:bg-white"
+            >
+              <div>
+                <div className="flex items-start justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#243B4A] group-hover:text-[#2B7FA3]">
+                    <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#2B7FA3] text-[10px] font-black text-white">
+                      {idx + 1}
+                    </span>
+                    {ref.organization}｜{ref.title}
+                  </span>
+                  <ExternalLink className="h-3.5 w-3.5 shrink-0 text-slate-400 transition group-hover:text-[#2B7FA3]" />
+                </div>
+                <p className="mt-2 text-xs leading-relaxed text-[#5F7785]">
+                  {ref.roleInEstimation}
+                </p>
+              </div>
+              <p className="mt-2 truncate font-mono text-[10px] text-[#2B7FA3]/80">
+                {ref.url}
+              </p>
+            </a>
+          ))}
+        </div>
+      </section>
     </div>
   );
 }
