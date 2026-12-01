@@ -217,7 +217,7 @@ export function BookCatalogExplorer({
               <option value="all">全部系所（{visibleDepartments.length}）</option>
               {visibleDepartments.map((d) => (
                 <option key={d.id} value={d.id}>
-                  {d.shortName}（{d.name}）
+                  {d.name}
                 </option>
               ))}
             </select>
