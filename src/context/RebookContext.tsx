@@ -193,14 +193,37 @@ export function RebookProvider({ children }: { children: React.ReactNode }) {
       const raw = window.localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<RebookState>;
+        const rawBooks = parsed.books?.length ? parsed.books : INITIAL_BOOKS;
+        // 自動修復過去因外部搜尋錯配的 CYCU-IM-753 / book-custom-276414 書目資料
+        const repairedBooks = rawBooks.map((b) => {
+          const isTarget =
+            b.id === "book-custom-276414" ||
+            b.catalogCode === "CYCU-IM-753" ||
+            (b.isbn.replace(/-/g, "") === "9780194156424" &&
+              b.title.includes("Skills for Success") &&
+              Boolean(b.coverUrl?.startsWith("data:image")));
+          if (!isTarget) return b;
+          return {
+            ...b,
+            title: "Skillful 3 Reading and Writing (Third Edition)",
+            isbn: "9781035123629",
+            publisher: "Macmillan Education",
+            edition: "Third Edition",
+            publishYear: 2024,
+            author: "David Bohlke / Amanda Jeffries / Robyn Brinks Lockwood",
+          };
+        });
         storeSnapshot = {
-          books: parsed.books?.length ? parsed.books : INITIAL_BOOKS,
+          books: repairedBooks,
           listings: parsed.listings?.length ? parsed.listings : INITIAL_LISTINGS,
           collectionIds: parsed.collectionIds ?? INITIAL_COLLECTION_IDS,
           transactions: parsed.transactions ?? INITIAL_TRANSACTIONS,
           wishlist: parsed.wishlist ?? INITIAL_WISHLIST,
           profile: parsed.profile ?? INITIAL_USER_PROFILE,
         };
+        if (JSON.stringify(rawBooks) !== JSON.stringify(repairedBooks)) {
+          window.localStorage.setItem(STORAGE_KEY, JSON.stringify(storeSnapshot));
+        }
       }
     } catch {
       // Fallback to default seed data if storage is unavailable

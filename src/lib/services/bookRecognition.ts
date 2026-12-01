@@ -118,6 +118,29 @@ export const MOCK_RECOGNITION_PRESETS: Record<string, RecognitionCandidate> = {
     ],
     sourceLabel: "模擬 OCR + 示範書目庫比對",
   },
+  "9781035123629": {
+    title: "Skillful 3 Reading and Writing (Third Edition)",
+    author: "David Bohlke / Amanda Jeffries / Robyn Brinks Lockwood",
+    publisher: "Macmillan Education",
+    edition: "Third Edition",
+    publishYear: 2024,
+    isbn: "9781035123629",
+    suggestedCollegeId: "humanities",
+    suggestedDepartmentId: "el",
+    suggestedGrade: "大一",
+    suggestedCourseName: "英語聽講（一）",
+    suggestedInstructor: "外語教學中心",
+    newBookPrice: 720,
+    confidence: 0.96,
+    ocrExtractedLines: [
+      "Skillful",
+      "Reading and Writing",
+      "Third Edition",
+      "Macmillan Education",
+      "ISBN 978-1-035-12362-9",
+    ],
+    sourceLabel: "書目主檔正規化比對",
+  },
 };
 
 class MockVisionOcrProvider implements VisionOcrProvider {

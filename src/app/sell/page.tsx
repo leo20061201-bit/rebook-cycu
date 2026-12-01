@@ -214,7 +214,24 @@ function SellPageWizard({
     setAiConditionInfo(suggestion);
   };
 
+  const [coverRecognizedTitle, setCoverRecognizedTitle] = useState<string>("");
+  const [mismatchWarning, setMismatchWarning] = useState<string | null>(null);
   const [isLookingUpTitle, setIsLookingUpTitle] = useState(false);
+
+  const checkTitleMismatch = (a: string, b: string) => {
+    const cleanA = a.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, " ").trim();
+    const cleanB = b.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, " ").trim();
+    if (!cleanA || !cleanB) return false;
+    if (cleanA.includes(cleanB) || cleanB.includes(cleanA)) return false;
+    const wordsA = new Set(cleanA.split(/\s+/).filter((w) => w.length >= 2));
+    const wordsB = new Set(cleanB.split(/\s+/).filter((w) => w.length >= 2));
+    if (wordsA.size === 0 || wordsB.size === 0) return false;
+    let overlap = 0;
+    wordsA.forEach((w) => {
+      if (wordsB.has(w)) overlap += 1;
+    });
+    return overlap / Math.min(wordsA.size, wordsB.size) < 0.4;
+  };
 
   const handleTitleLookup = async (
     targetTitle: string,
@@ -233,6 +250,17 @@ function SellPageWizard({
       );
       const data = (await res.json()) as BookLookupResponse;
       if (data.found && data.book) {
+        const baseTitle = fallbackCandidate?.title || title.trim();
+        if (baseTitle && checkTitleMismatch(baseTitle, data.book.title)) {
+          setMismatchWarning(
+            `外部資料庫回傳的書名「${data.book.title}」與目前書名「${baseTitle}」明顯不同（可能為不同系列或版本），已保留原書名，請核對封面與 ISBN 是否為同一本書！`
+          );
+          if (!fallbackCandidate) {
+            pushToast("查到的書名與目前輸入不一致，請仔細核對", "warning");
+          }
+          return;
+        }
+        setMismatchWarning(null);
         if (data.existingBookId) setExistingBookId(data.existingBookId);
         if (!title.trim() || !fallbackCandidate) setTitle(data.book.title);
         if (data.book.author && (!author.trim() || !fallbackCandidate?.author)) {
@@ -277,6 +305,8 @@ function SellPageWizard({
 
   const handleCandidatePicked = async (candidate: CoverCandidate, photo: string) => {
     applyConditionSuggestion(candidate.conditionSuggestion);
+    setCoverRecognizedTitle(candidate.title);
+    setMismatchWarning(null);
     if (candidate.isbn13) {
       // 有 ISBN：走瀑布流查詢以帶出圖鑑紀錄與中原課程歸類
       void handleIsbnLookup(candidate.isbn13, { candidate, photo });
@@ -797,6 +827,26 @@ function SellPageWizard({
       {step === 2 && (
         <div className="space-y-5 rounded-3xl border border-[#DCECEF] bg-white p-4 shadow-sm sm:p-6">
           {/* 查詢來源提示 */}
+          {mismatchWarning && (
+            <div className="flex items-start gap-2 rounded-2xl border border-rose-300 bg-rose-50 p-3.5 text-xs font-semibold text-rose-900">
+              <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+              <div className="space-y-0.5">
+                <p className="font-extrabold">⚠️ 偵測到書目與封面可能不一致</p>
+                <p>{mismatchWarning}</p>
+              </div>
+            </div>
+          )}
+          {coverRecognizedTitle &&
+            title.trim() &&
+            !mismatchWarning &&
+            checkTitleMismatch(coverRecognizedTitle, title) && (
+              <div className="flex items-start gap-2 rounded-2xl border border-amber-300 bg-amber-50 p-3.5 text-xs font-semibold text-amber-900">
+                <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                <p>
+                  ⚠️ 目前輸入的書名「{title}」與封面辨識結果「{coverRecognizedTitle}」不同，請確認封面與 ISBN 為同一本書。
+                </p>
+              </div>
+            )}
           {lookupMessage && (
             <div
               className={`flex items-start gap-2 rounded-2xl border p-3.5 text-xs font-semibold ${
