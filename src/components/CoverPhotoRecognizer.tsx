@@ -1,18 +1,28 @@
 "use client";
 
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   BookOpen,
   Camera,
   CheckCircle2,
   ImagePlus,
+  KeyRound,
   Loader2,
   PenLine,
   RefreshCw,
   ScanText,
   Search,
+  Sparkles,
 } from "lucide-react";
 import { normalizeIsbn } from "@/lib/isbn";
+import type { BookCondition, NotesLevel } from "@/types/rebook";
+
+export interface AiConditionSuggestion {
+  condition: BookCondition;
+  notesLevel?: NotesLevel;
+  conditionNotes?: string;
+  conditionReason?: string;
+}
 
 export interface CoverCandidate {
   title: string;
@@ -22,15 +32,24 @@ export interface CoverCandidate {
   isbn13?: string;
   coverUrl?: string;
   source: "catalog_db" | "google_books" | "open_library";
+  conditionSuggestion?: AiConditionSuggestion;
 }
 
 interface CoverPhotoRecognizerProps {
   /** 照片中直接辨識出 ISBN（條碼或文字）時呼叫 */
-  onIsbnFound: (isbn13: string, photoDataUrl: string) => void;
+  onIsbnFound: (
+    isbn13: string,
+    photoDataUrl: string,
+    conditionSuggestion?: AiConditionSuggestion
+  ) => void;
   /** 使用者從候選清單選定書目時呼叫 */
   onCandidatePicked: (candidate: CoverCandidate, photoDataUrl: string) => void;
   /** 找不到時，帶著照片與辨識文字直接手動填寫 */
-  onManualWithPhoto: (photoDataUrl: string, guessedTitle: string) => void;
+  onManualWithPhoto: (
+    photoDataUrl: string,
+    guessedTitle: string,
+    conditionSuggestion?: AiConditionSuggestion
+  ) => void;
 }
 
 type Phase = "idle" | "processing" | "results";
@@ -207,6 +226,11 @@ export function CoverPhotoRecognizer({
 
   const [phase, setPhase] = useState<Phase>("idle");
   const [photo, setPhoto] = useState<string>("");
+  const [conditionPhoto, setConditionPhoto] = useState<string>("");
+  const [conditionSuggestion, setConditionSuggestion] = useState<AiConditionSuggestion | undefined>(undefined);
+  const [geminiKey, setGeminiKey] = useState<string>("");
+  const [geminiKeyDraft, setGeminiKeyDraft] = useState<string>("");
+  const [showKeyBox, setShowKeyBox] = useState(false);
   const [statusText, setStatusText] = useState("");
   const [progress, setProgress] = useState(0);
   const [ocrLines, setOcrLines] = useState<string[]>([]);
@@ -218,6 +242,31 @@ export function CoverPhotoRecognizer({
 
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const albumInputRef = useRef<HTMLInputElement>(null);
+  const condInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("rebook_gemini_key") ?? "";
+      if (saved) {
+        setGeminiKey(saved);
+        setGeminiKeyDraft(saved);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const saveGeminiKey = () => {
+    const trimmed = geminiKeyDraft.trim();
+    try {
+      if (trimmed) localStorage.setItem("rebook_gemini_key", trimmed);
+      else localStorage.removeItem("rebook_gemini_key");
+    } catch {
+      // ignore
+    }
+    setGeminiKey(trimmed);
+    setShowKeyBox(false);
+  };
 
   const searchCandidates = async (
     q: string,
@@ -335,9 +384,13 @@ export function CoverPhotoRecognizer({
   };
 
   /** 2) 伺服器端 AI Vision / Cloud Vision OCR */
-  const tryServerOcr = async (dataUrl: string): Promise<{
+  const tryServerOcr = async (
+    dataUrl: string,
+    condDataUrl?: string
+  ): Promise<{
     provider: string;
     lines: string[];
+    conditionAnalysis?: AiConditionSuggestion;
     structured?: {
       title: string;
       author: string;
@@ -351,12 +404,17 @@ export function CoverPhotoRecognizer({
       const res = await fetch("/api/books/recognize", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ imageBase64: dataUrl }),
+        body: JSON.stringify({
+          imageBase64: dataUrl,
+          conditionImageBase64: condDataUrl || undefined,
+          geminiApiKey: geminiKey || undefined,
+        }),
       });
       const data = (await res.json()) as {
         ocrAvailable: boolean;
         provider?: string | null;
         lines: string[];
+        conditionAnalysis?: AiConditionSuggestion;
         structured?: {
           title: string;
           author: string;
@@ -366,13 +424,17 @@ export function CoverPhotoRecognizer({
           isbn13?: string;
         };
       };
-      if (data.ocrAvailable && (data.lines?.length > 0 || data.structured)) {
+      if (
+        data.ocrAvailable &&
+        (data.lines?.length > 0 || data.structured || data.conditionAnalysis)
+      ) {
         return {
           provider:
             data.provider === "gemini_vision"
               ? "Gemini AI 視覺辨識"
               : "Google Cloud Vision",
           lines: data.lines ?? [],
+          conditionAnalysis: data.conditionAnalysis,
           structured: data.structured,
         };
       }
@@ -447,20 +509,29 @@ export function CoverPhotoRecognizer({
     if (barcodeIsbn) {
       setStatusText(`偵測到 ISBN 條碼：${barcodeIsbn}`);
       if ("vibrate" in navigator) navigator.vibrate?.(100);
-      onIsbnFound(barcodeIsbn, dataUrl);
+      let condSugg: AiConditionSuggestion | undefined;
+      if (conditionPhoto || geminiKey) {
+        setStatusText("條碼已掃描，同步透過 AI 評估書況中...");
+        const aiRes = await tryServerOcr(dataUrl, conditionPhoto);
+        condSugg = aiRes?.conditionAnalysis;
+        if (condSugg) setConditionSuggestion(condSugg);
+      }
+      onIsbnFound(barcodeIsbn, dataUrl, condSugg);
       return;
     }
 
     // Step B: 伺服器端 AI Vision / Cloud Vision -> 本地高對比 Tesseract OCR
-    setStatusText("辨識書本封面文字中...");
-    const serverRes = await tryServerOcr(dataUrl);
+    setStatusText("AI 辨識封面書目與書況中...");
+    const serverRes = await tryServerOcr(dataUrl, conditionPhoto);
+    const condSugg = serverRes?.conditionAnalysis;
+    if (condSugg) setConditionSuggestion(condSugg);
 
     if (serverRes?.structured) {
       setOcrProvider(serverRes.provider);
       setOcrLines(serverRes.lines);
       const st = serverRes.structured;
       if (st.isbn13) {
-        onIsbnFound(st.isbn13, dataUrl);
+        onIsbnFound(st.isbn13, dataUrl, condSugg);
         return;
       }
       setQuery(st.title);
@@ -473,6 +544,7 @@ export function CoverPhotoRecognizer({
         isbn13: st.isbn13,
         coverUrl: dataUrl,
         source: "catalog_db",
+        conditionSuggestion: condSugg,
       });
       return;
     }
@@ -496,7 +568,7 @@ export function CoverPhotoRecognizer({
     const textIsbn = extractIsbnFromText(lines.join("\n"));
     if (textIsbn) {
       setStatusText(`從文字中辨識到 ISBN：${textIsbn}`);
-      onIsbnFound(textIsbn, dataUrl);
+      onIsbnFound(textIsbn, dataUrl, condSugg);
       return;
     }
 
@@ -513,9 +585,21 @@ export function CoverPhotoRecognizer({
     await searchCandidates(q);
   };
 
+  const handleConditionFile = async (file: File | undefined) => {
+    if (!file || !file.type.startsWith("image/")) return;
+    try {
+      const dataUrl = await downscaleImage(file);
+      setConditionPhoto(dataUrl);
+    } catch {
+      // ignore invalid condition image
+    }
+  };
+
   const reset = () => {
     setPhase("idle");
     setPhoto("");
+    setConditionPhoto("");
+    setConditionSuggestion(undefined);
     setCandidates([]);
     setOcrLines([]);
     setQuery("");
@@ -547,15 +631,74 @@ export function CoverPhotoRecognizer({
           e.target.value = "";
         }}
       />
+      <input
+        ref={condInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => {
+          void handleConditionFile(e.target.files?.[0]);
+          e.target.value = "";
+        }}
+      />
+
+      {/* AI Key 設定列（選填：若伺服器尚未設定 GEMINI_API_KEY 可於此設定） */}
+      <div className="rounded-xl border border-[#DCECEF] bg-white px-3.5 py-2.5 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 font-bold text-slate-700">
+            <Sparkles className="h-3.5 w-3.5 text-[#2B7FA3]" />
+            AI 封面與書況影像辨識（Gemini Vision）
+            {geminiKey && (
+              <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                ✓ 已設定本機 Key
+              </span>
+            )}
+          </span>
+          <button
+            type="button"
+            onClick={() => setShowKeyBox((v) => !v)}
+            className="inline-flex items-center gap-1 font-bold text-[#2B7FA3] hover:underline"
+          >
+            <KeyRound className="h-3 w-3" />
+            {showKeyBox ? "收起" : geminiKey ? "更換 API Key" : "設定 Gemini API Key"}
+          </button>
+        </div>
+        {showKeyBox && (
+          <div className="mt-2.5 flex flex-wrap items-center gap-2 border-t border-[#DCECEF] pt-2.5">
+            <input
+              type="password"
+              value={geminiKeyDraft}
+              onChange={(e) => setGeminiKeyDraft(e.target.value)}
+              placeholder="貼上 Gemini API Key (AIza...)"
+              className="min-w-[200px] flex-1 rounded-lg border border-[#DCECEF] bg-[#F7FBFC] px-2.5 py-1.5 text-xs text-slate-800 outline-none focus:border-[#2B7FA3]"
+            />
+            <button
+              type="button"
+              onClick={saveGeminiKey}
+              className="rounded-lg bg-[#2B7FA3] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#1e5bb8]"
+            >
+              儲存
+            </button>
+            <a
+              href="https://aistudio.google.com/apikey"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-[11px] font-semibold text-[#2B7FA3] hover:underline"
+            >
+              取得免費 Key ↗
+            </a>
+          </div>
+        )}
+      </div>
 
       {phase === "idle" && (
         <div className="rounded-2xl border border-dashed border-[#2B7FA3]/40 bg-[#F7FBFC] p-5 text-center sm:p-8">
           <ScanText className="mx-auto h-10 w-10 text-[#2B7FA3]" />
           <p className="mt-2 text-sm font-extrabold text-slate-900">
-            拍書本封面或上傳照片，智慧辨識書目
+            拍書本封面或上傳照片，AI 智慧辨識書目與書況
           </p>
           <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-slate-500">
-            支援多區域條碼掃描與高對比影像強化 OCR，自動過濾雜訊並同步比對本站圖鑑、Google Books 與 Open Library。
+            支援無條碼封面辨識、書頁書況等級推薦、多區域條碼掃描，並自動比對本站圖鑑、Google Books 與 Open Library。
           </p>
           <div className="mt-4 flex flex-col justify-center gap-2 sm:flex-row">
             <button
@@ -572,9 +715,29 @@ export function CoverPhotoRecognizer({
               className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#DCECEF] bg-white px-5 py-3 text-sm font-bold text-slate-700 hover:border-[#2B7FA3]"
             >
               <ImagePlus className="h-4 w-4" />
-              從相簿上傳照片
+              從相簿上傳封面
+            </button>
+            <button
+              type="button"
+              onClick={() => condInputRef.current?.click()}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#DCECEF] bg-white px-4 py-3 text-xs font-bold text-slate-600 hover:border-[#2B7FA3]"
+            >
+              <ImagePlus className="h-4 w-4 text-[#2B7FA3]" />
+              {conditionPhoto ? "✓ 已附書況照（可更換）" : "加附書頁／書況照（選填）"}
             </button>
           </div>
+          {conditionPhoto && (
+            <div className="mt-3 inline-flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800">
+              <span>已附加書頁／書況照片，拍攝或上傳封面後將一併由 AI 評估書況等級</span>
+              <button
+                type="button"
+                onClick={() => setConditionPhoto("")}
+                className="font-bold text-emerald-900 underline"
+              >
+                移除
+              </button>
+            </div>
+          )}
           <p className="mt-3 text-[11px] text-slate-400">
             小技巧：對準書封大字書名、封底條碼或版權頁拍攝，避免反光與傾斜，辨識率最高。
           </p>
@@ -623,6 +786,24 @@ export function CoverPhotoRecognizer({
 
             {phase === "results" && (
               <>
+                {conditionSuggestion && (
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
+                    <span className="font-extrabold">
+                      ✨ AI 推薦書況：{conditionSuggestion.condition}
+                    </span>
+                    {conditionSuggestion.notesLevel && (
+                      <span className="ml-2 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold">
+                        {conditionSuggestion.notesLevel}
+                      </span>
+                    )}
+                    {conditionSuggestion.conditionReason && (
+                      <p className="mt-0.5 text-[11px] text-emerald-800">
+                        {conditionSuggestion.conditionReason}
+                      </p>
+                    )}
+                  </div>
+                )}
+
                 {ocrLines.length > 0 && (
                   <details className="rounded-xl border border-[#DCECEF] bg-[#F7FBFC] p-3 text-xs">
                     <summary className="cursor-pointer font-bold text-slate-700">
@@ -678,7 +859,16 @@ export function CoverPhotoRecognizer({
                       <button
                         key={`${c.isbn13 ?? c.title}-${idx}`}
                         type="button"
-                        onClick={() => onCandidatePicked(c, photo)}
+                        onClick={() =>
+                          onCandidatePicked(
+                            {
+                              ...c,
+                              conditionSuggestion:
+                                c.conditionSuggestion ?? conditionSuggestion,
+                            },
+                            photo
+                          )
+                        }
                         className="flex w-full items-center gap-3 rounded-xl border border-[#DCECEF] bg-white p-2.5 text-left transition hover:border-[#2B7FA3] hover:bg-[#F7FBFC]"
                       >
                         <div className="flex h-16 w-12 shrink-0 items-center justify-center overflow-hidden rounded-md bg-slate-100">
@@ -721,7 +911,7 @@ export function CoverPhotoRecognizer({
 
                 <button
                   type="button"
-                  onClick={() => onManualWithPhoto(photo, query)}
+                  onClick={() => onManualWithPhoto(photo, query, conditionSuggestion)}
                   className="inline-flex items-center gap-1 text-xs font-bold text-slate-500 hover:text-slate-800"
                 >
                   <PenLine className="h-3.5 w-3.5" />

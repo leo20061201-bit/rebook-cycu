@@ -20,6 +20,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import {
+  AiConditionSuggestion,
   CoverCandidate,
   CoverPhotoRecognizer,
 } from "@/components/CoverPhotoRecognizer";
@@ -162,6 +163,8 @@ function SellPageWizard({
     "17:15 - 18:30",
   ]);
   const [note, setNote] = useState("");
+  const [aiConditionInfo, setAiConditionInfo] =
+    useState<AiConditionSuggestion | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Step 4: 上架完成資訊
@@ -200,7 +203,18 @@ function SellPageWizard({
     return Boolean(fallback.candidate);
   };
 
+  const applyConditionSuggestion = (suggestion?: AiConditionSuggestion) => {
+    if (!suggestion) return;
+    setCondition(suggestion.condition);
+    if (suggestion.notesLevel) setNotesLevel(suggestion.notesLevel);
+    if (suggestion.conditionNotes) {
+      setNote((prev) => prev || suggestion.conditionNotes || "");
+    }
+    setAiConditionInfo(suggestion);
+  };
+
   const handleCandidatePicked = (candidate: CoverCandidate, photo: string) => {
+    applyConditionSuggestion(candidate.conditionSuggestion);
     if (candidate.isbn13) {
       // 有 ISBN：走瀑布流查詢以帶出圖鑑紀錄與中原課程歸類
       void handleIsbnLookup(candidate.isbn13, { candidate, photo });
@@ -215,7 +229,12 @@ function SellPageWizard({
     setStep(2);
   };
 
-  const handleManualWithPhoto = (photo: string, guessedTitle: string) => {
+  const handleManualWithPhoto = (
+    photo: string,
+    guessedTitle: string,
+    suggestion?: AiConditionSuggestion
+  ) => {
+    applyConditionSuggestion(suggestion);
     setExistingBookId(undefined);
     if (photo) setCoverUrl(photo);
     if (guessedTitle && !title) setTitle(guessedTitle);
@@ -621,7 +640,10 @@ function SellPageWizard({
             </div>
           ) : scanTab === "photo" ? (
             <CoverPhotoRecognizer
-              onIsbnFound={(code, photo) => void handleIsbnLookup(code, { photo })}
+              onIsbnFound={(code, photo, suggestion) => {
+                applyConditionSuggestion(suggestion);
+                void handleIsbnLookup(code, { photo });
+              }}
               onCandidatePicked={handleCandidatePicked}
               onManualWithPhoto={handleManualWithPhoto}
             />
@@ -968,6 +990,21 @@ function SellPageWizard({
               )}
             </div>
           </div>
+
+          {/* AI 書況推薦提示 */}
+          {aiConditionInfo && (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-900">
+              <p className="font-extrabold">
+                ✨ AI 已根據照片自動帶入推薦書況：{aiConditionInfo.condition}
+                {aiConditionInfo.notesLevel ? `（${aiConditionInfo.notesLevel}）` : ""}
+              </p>
+              {aiConditionInfo.conditionReason && (
+                <p className="mt-0.5 text-[11px] text-emerald-800">
+                  判斷依據：{aiConditionInfo.conditionReason}（仍可下方手動調整）
+                </p>
+              )}
+            </div>
+          )}
 
           {/* 書況 & 劃記程度 */}
           <div className="grid gap-4 sm:grid-cols-2">
