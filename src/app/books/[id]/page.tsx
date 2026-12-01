@@ -23,7 +23,11 @@ import {
 import { CYCU_COLLEGES, CYCU_DEPARTMENTS } from "@/data/mockCatalog";
 import { useRebook } from "@/context/RebookContext";
 import { useChat } from "@/context/ChatContext";
-import { normalizeIsbn } from "@/lib/isbn";
+import {
+  getCycuLibrarySearchUrl,
+  getLibrarySearchQuery,
+  normalizeIsbn,
+} from "@/lib/isbn";
 import { BookCoverArt } from "@/components/BookCoverArt";
 import { BookingModal } from "@/components/BookingModal";
 import { WishlistModal } from "@/components/WishlistModal";
@@ -43,9 +47,10 @@ const MEETUP_LOCATIONS: MeetupLocation[] = [
 export default function BookDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
-  const { books, listings, collectionIds, toggleCollect } = useRebook();
+  const { books, listings, collectionIds, toggleCollect, pushToast } = useRebook();
   const { openConversationWithSeller } = useChat();
   const [openingChatListingId, setOpeningChatListingId] = useState<string | null>(null);
+  const [copiedLibQuery, setCopiedLibQuery] = useState(false);
 
   const [selectedLocation, setSelectedLocation] = useState<string>("all");
   const [selectedMode, setSelectedMode] = useState<ListingMode | "all">("all");
@@ -125,7 +130,28 @@ export default function BookDetailPage() {
     },
   ];
 
-  const cycuLibraryUrl = `https://cylis.cycu.edu.tw/search~S1*cht?/X${encodeURIComponent(bookstoreSearchKeyword)}`;
+  const libraryQuery = getLibrarySearchQuery(book);
+  const cycuLibraryUrl = getCycuLibrarySearchUrl(libraryQuery);
+
+  const handleOpenCycuLibrary = () => {
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      void navigator.clipboard
+        .writeText(libraryQuery)
+        .then(() => {
+          setCopiedLibQuery(true);
+          pushToast(
+            `已複製查詢關鍵字「${libraryQuery}」，已開啟中原圖書館查詢`,
+            "info"
+          );
+          setTimeout(() => setCopiedLibQuery(false), 3500);
+        })
+        .catch(() => {
+          pushToast("已開啟中原圖書館查詢頁面", "info");
+        });
+    } else {
+      pushToast("已開啟中原圖書館查詢頁面", "info");
+    }
+  };
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
@@ -277,30 +303,42 @@ export default function BookDetailPage() {
               <Library className="h-5 w-5" />
               中原大學圖書館館藏查詢
             </h2>
-            <span className="rounded-full border border-sky-200 bg-white px-2.5 py-0.5 text-[11px] font-bold text-sky-700">
-              待串接校方館藏系統
+            <span className="rounded-full border border-sky-200 bg-white px-2.5 py-0.5 font-mono text-[11px] font-bold text-sky-700">
+              關鍵字：{libraryQuery}
             </span>
           </div>
 
-          <div className="mt-3 rounded-2xl bg-white/90 p-4 text-sm">
+          <div className="mt-3 space-y-2.5 rounded-2xl bg-white/90 p-4 text-xs leading-relaxed text-slate-600">
             <p className="font-bold text-slate-900">
               {book.libraryHolding.branch}
             </p>
-            <p className="mt-1 text-xs text-slate-500">
-              點擊下方按鈕可直接開啟中原大學張靜愚紀念圖書館館藏查詢系統，確認本書目前可借閱冊數與架位。
+            <p>
+              本平台不直接抓取校方即時借閱狀態，點擊按鈕後將複製查詢關鍵字並前往中原大學張靜愚紀念圖書館查詢實際館藏與索書號。
             </p>
+            <div className="rounded-xl border border-amber-200 bg-amber-50/90 p-3 text-amber-900">
+              <p className="font-extrabold">📌 指定參考書與流通狀態提醒</p>
+              <p className="mt-1 leading-relaxed">
+                大一英文、通識或系上必修教材常被列為「教師指定參考書」，可能置於指定參考書專區、限館內閱覽或有較短借期／不可續借等流通限制；前往查詢時請務必留意館藏地與借閱規則，若需長期自修或畫記，建議搭配校內二手書流通。
+              </p>
+            </div>
           </div>
 
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
             <a
               href={cycuLibraryUrl}
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
+              onClick={handleOpenCycuLibrary}
               className="inline-flex items-center gap-1.5 rounded-xl bg-[#2B7FA3] px-4 py-2.5 text-xs font-bold text-white transition hover:bg-[#1e5bb8]"
             >
               <ExternalLink className="h-3.5 w-3.5" />
-              前往中原圖書館查詢本書館藏
+              前往中原圖書館查詢
             </a>
+            {copiedLibQuery && (
+              <span className="text-[11px] font-bold text-teal-700">
+                ✓ 已複製查詢關鍵字「{libraryQuery}」
+              </span>
+            )}
           </div>
         </div>
 

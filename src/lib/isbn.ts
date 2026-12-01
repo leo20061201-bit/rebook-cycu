@@ -168,3 +168,37 @@ export function matchCoursesByTitle(
     .slice(0, limit)
     .map((item) => item.course);
 }
+
+/**
+ * 決定中原大學圖書館館藏查詢關鍵字：
+ * 1. 優先使用有效 10 或 13 碼純數字 ISBN（排除「無 ISBN」或「自編教材」等非數字字串）
+ * 2. 若無有效 ISBN，則使用清理後的書籍主標題
+ */
+export function getLibrarySearchQuery(book: {
+  isbn?: string | null;
+  isbn_13?: string | null;
+  title: string;
+}): string {
+  const rawIsbn = (book.isbn_13 ?? book.isbn ?? "").trim();
+  if (rawIsbn) {
+    const norm = normalizeIsbn(rawIsbn);
+    if (norm.valid && (norm.isbn13 || norm.isbn10)) {
+      return norm.isbn13 ?? norm.isbn10!;
+    }
+  }
+  return book.title.replace(/\s+/g, " ").trim();
+}
+
+/**
+ * 取得中原大學張靜愚紀念圖書館查詢網址
+ * 支援透過 NEXT_PUBLIC_CYCU_LIB_SEARCH_URL 環境變數配置自訂搜尋樣板（含 {query}）
+ */
+export function getCycuLibrarySearchUrl(query: string): string {
+  const template = process.env.NEXT_PUBLIC_CYCU_LIB_SEARCH_URL?.trim();
+  if (template) {
+    return template.includes("{query}")
+      ? template.replace(/\{query\}/g, encodeURIComponent(query))
+      : template;
+  }
+  return "https://cylis.lib.cycu.edu.tw/";
+}

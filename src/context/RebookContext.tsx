@@ -419,11 +419,11 @@ export function RebookProvider({ children }: { children: React.ReactNode }) {
           newBookPrice: input.newBookPrice,
           libraryHolding: {
             branch: "中原大學 張靜愚紀念圖書館",
-            callNumber: "待館藏比對（示範資料）",
-            totalCopies: 1,
-            availableCopies: 1,
-            statusText: "示範模擬資料（尚未串接圖書館）",
-            locationNote: "待與校方館藏系統同步",
+            callNumber: "請至中原圖書館館藏系統查詢",
+            totalCopies: 0,
+            availableCopies: 0,
+            statusText: "請前往中原圖書館查詢實際館藏",
+            locationNote: "教師指定參考書可能限館內閱覽",
           },
           tags: [input.grade, input.mode === "免費捐贈" ? "愛心捐贈" : "校友流轉"],
         };

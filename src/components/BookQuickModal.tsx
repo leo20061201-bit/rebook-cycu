@@ -17,6 +17,10 @@ import {
 import { BookCard, BookListing } from "@/types/rebook";
 import { CYCU_COLLEGES, CYCU_DEPARTMENTS } from "@/data/mockCatalog";
 import { useRebook } from "@/context/RebookContext";
+import {
+  getCycuLibrarySearchUrl,
+  getLibrarySearchQuery,
+} from "@/lib/isbn";
 import { BookCoverArt } from "@/components/BookCoverArt";
 import { BookingModal } from "@/components/BookingModal";
 import {
@@ -35,7 +39,7 @@ export function BookQuickModal({
   onClose,
   onRequestWishlist,
 }: BookQuickModalProps) {
-  const { listings, collectionIds, toggleCollect } = useRebook();
+  const { listings, collectionIds, toggleCollect, pushToast } = useRebook();
   const [selectedListing, setSelectedListing] = useState<BookListing | null>(null);
   const [inspectSeller, setInspectSeller] = useState<SellerSummary | null>(null);
 
@@ -170,18 +174,30 @@ export function BookQuickModal({
                   <Library className="h-4 w-4" />
                   {book.libraryHolding.branch}
                 </span>
-                <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-sky-700 border border-sky-200">
-                  示範模擬資料
+                <span className="rounded-full border border-sky-200 bg-white px-2 py-0.5 text-[10px] font-bold text-sky-700">
+                  教師指定參考書請留意借期
                 </span>
               </div>
-              <p className="mt-2 text-sm font-bold text-slate-800">
-                {book.libraryHolding.statusText}（可借 {book.libraryHolding.availableCopies}/
-                {book.libraryHolding.totalCopies} 冊）
+              <p className="mt-2 text-xs leading-relaxed text-slate-600">
+                點擊下方按鈕將複製關鍵字「{getLibrarySearchQuery(book)}」並前往中原圖書館查詢實際館藏與索書號。
               </p>
-              <p className="mt-1 text-xs text-slate-600">
-                索書號：<span className="font-mono">{book.libraryHolding.callNumber}</span> ·{" "}
-                {book.libraryHolding.locationNote}
-              </p>
+              <a
+                href={getCycuLibrarySearchUrl(getLibrarySearchQuery(book))}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => {
+                  const q = getLibrarySearchQuery(book);
+                  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+                    void navigator.clipboard.writeText(q).then(() => {
+                      pushToast(`已複製查詢關鍵字「${q}」，已開啟中原圖書館查詢`, "info");
+                    }).catch(() => {});
+                  }
+                }}
+                className="mt-2.5 inline-flex items-center gap-1 rounded-xl bg-[#2B7FA3] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#1e5bb8]"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                前往中原圖書館查詢
+              </a>
             </div>
 
             <div className="rounded-2xl border border-slate-200 bg-white p-4">

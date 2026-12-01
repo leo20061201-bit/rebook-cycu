@@ -267,10 +267,8 @@ export function BookCollectorCard({
                 <BookOpenCheck className="h-3.5 w-3.5" />
                 張靜愚紀念圖書館
               </div>
-              <p style={{ color: "rgba(255,255,255,0.80)" }}>
-                {book.libraryHolding.statusText}（可借{" "}
-                {book.libraryHolding.availableCopies}/
-                {book.libraryHolding.totalCopies} 冊）
+              <p style={{ color: "rgba(255,255,255,0.85)" }}>
+                點擊詳細頁可複製書目關鍵字前往中原圖書館查詢館藏
               </p>
             </div>
           </div>
