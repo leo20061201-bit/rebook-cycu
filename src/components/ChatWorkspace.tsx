@@ -7,6 +7,7 @@ import {
   ArrowLeft,
   Ban,
   BookOpen,
+  Bot,
   ExternalLink,
   Flag,
   ImagePlus,
@@ -78,6 +79,8 @@ export function ChatWorkspace({
     activeUser,
     demoOverride,
     setDemoOverride,
+    aiAutoReply,
+    setAiAutoReply,
     conversations,
     loadingConversations,
     fetchMessages,
@@ -99,6 +102,7 @@ export function ChatWorkspace({
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
+  const [aiTypingRoomId, setAiTypingRoomId] = useState<string | null>(null);
   const [previewImage, setPreviewImage] = useState<string | null>(null);
 
   // 檢舉彈窗狀態
@@ -172,19 +176,86 @@ export function ChatWorkspace({
     ? getBlockStatus(otherUser.id)
     : { blockedByMe: false, blockedByOther: false };
 
+  const scheduleAiSellerReply = async (
+    conv: ChatConversation,
+    seller: { id: string; name: string; avatar: string },
+    userMessage: string,
+    messageType: "text" | "image",
+    historySnapshot: ChatMessage[]
+  ) => {
+    if (!aiAutoReply || demoOverride) return;
+    const status = getBlockStatus(seller.id);
+    if (status.blockedByMe || status.blockedByOther) return;
+
+    setAiTypingRoomId(conv.id);
+    try {
+      const [replyRes] = await Promise.all([
+        fetch("/api/chat/ai-reply", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            sellerName: seller.name,
+            product: conv.activeProduct,
+            userMessage,
+            messageType,
+            recentHistory: historySnapshot.slice(-6).map((m) => ({
+              senderName: m.senderName,
+              content: m.content,
+            })),
+          }),
+        }).then((r) => r.json() as Promise<{ reply?: string }>),
+        new Promise((r) => setTimeout(r, 900)),
+      ]);
+
+      const replyText = replyRes.reply?.trim();
+      if (!replyText) return;
+
+      const sent = await sendMessage({
+        conversationId: conv.id,
+        messageType: "text",
+        content: replyText,
+        senderOverride: seller,
+      });
+
+      if (sent.ok && sent.message) {
+        setMessages((prev) =>
+          prev.some((m) => m.id === sent.message!.id)
+            ? prev
+            : [...prev, sent.message!]
+        );
+        if (activeRoomId === conv.id) {
+          void markAsRead(conv.id);
+        }
+      }
+    } catch {
+      // Ignore transient AI reply errors
+    } finally {
+      setAiTypingRoomId((curr) => (curr === conv.id ? null : curr));
+    }
+  };
+
   const handleSendText = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeConversation || !text.trim() || sending) return;
+    if (!activeConversation || !otherUser || !text.trim() || sending) return;
+    const outgoing = text.trim();
     setSending(true);
     const res = await sendMessage({
       conversationId: activeConversation.id,
       messageType: "text",
-      content: text.trim(),
+      content: outgoing,
     });
     setSending(false);
     if (res.ok && res.message) {
       setText("");
-      setMessages((prev) => [...prev, res.message!]);
+      const nextHistory = [...messages, res.message];
+      setMessages(nextHistory);
+      void scheduleAiSellerReply(
+        activeConversation,
+        otherUser,
+        outgoing,
+        "text",
+        nextHistory
+      );
     } else if (res.error) {
       pushToast(res.error, "warning");
     }
@@ -193,7 +264,7 @@ export function ChatWorkspace({
   const handleSendImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = "";
-    if (!file || !activeConversation) return;
+    if (!file || !activeConversation || !otherUser) return;
     if (!file.type.startsWith("image/")) {
       pushToast("請選擇圖片檔案（JPG / PNG）", "warning");
       return;
@@ -209,7 +280,15 @@ export function ChatWorkspace({
         imageUrl: dataUrl,
       });
       if (res.ok && res.message) {
-        setMessages((prev) => [...prev, res.message!]);
+        const nextHistory = [...messages, res.message];
+        setMessages(nextHistory);
+        void scheduleAiSellerReply(
+          activeConversation,
+          otherUser,
+          "[圖片]",
+          "image",
+          nextHistory
+        );
       } else if (res.error) {
         pushToast(res.error, "warning");
       }
@@ -366,6 +445,21 @@ export function ChatWorkspace({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
+                  {/* AI 模擬回覆開關 */}
+                  <button
+                    type="button"
+                    onClick={() => setAiAutoReply(!aiAutoReply)}
+                    title="開啟後賣家會自動以 AI 模擬回覆訊息"
+                    className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold transition ${
+                      aiAutoReply
+                        ? "border-teal-200 bg-teal-50 text-teal-800 hover:bg-teal-100"
+                        : "border-slate-200 bg-white text-slate-500 hover:bg-slate-50"
+                    }`}
+                  >
+                    <Bot className="h-3.5 w-3.5" />
+                    AI 回覆：{aiAutoReply ? "開" : "關"}
+                  </button>
+
                   {/* 雙向即時收發測試切換鈕 */}
                   <button
                     type="button"
@@ -523,6 +617,19 @@ export function ChatWorkspace({
                 ) : (
                   <div className="py-12 text-center text-xs text-slate-400">
                     尚未有任何訊息，打個招呼詢問書況或面交時間吧！
+                  </div>
+                )}
+                {aiTypingRoomId === activeConversation.id && (
+                  <div className="flex items-end gap-2">
+                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#2B7FA3] text-xs font-extrabold text-white">
+                      {otherUser.avatar}
+                    </div>
+                    <div className="rounded-2xl rounded-bl-sm border border-[#DCECEF] bg-white px-3.5 py-2 text-xs text-slate-500 shadow-xs">
+                      <span className="inline-flex items-center gap-1">
+                        <Loader2 className="h-3 w-3 animate-spin text-[#2B7FA3]" />
+                        {otherUser.name} 正在輸入中...
+                      </span>
+                    </div>
                   </div>
                 )}
                 <div ref={messagesEndRef} />
