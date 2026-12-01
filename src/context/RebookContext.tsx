@@ -208,6 +208,28 @@ export function RebookProvider({ children }: { children: React.ReactNode }) {
       storeHydrated = true;
       emitStoreChange();
     }
+
+    // 若已串接 Supabase，從 /api/catalog 即時讀取真實書籍主檔與上架清單
+    fetch("/api/catalog", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then(
+        (
+          data: {
+            source?: string;
+            books?: BookCard[];
+            listings?: BookListing[];
+          } | null
+        ) => {
+          if (data?.source === "supabase" && data.books && data.books.length > 0) {
+            updateStore((prev) => ({
+              ...prev,
+              books: data.books!,
+              listings: data.listings ?? prev.listings,
+            }));
+          }
+        }
+      )
+      .catch(() => null);
   }, []);
 
   const setState = useCallback(
@@ -271,6 +293,23 @@ export function RebookProvider({ children }: { children: React.ReactNode }) {
         ? prev.collectionIds
         : [...prev.collectionIds, input.book.id],
     }));
+
+    // 同步寫入後端 Supabase transactions 與更新 listings.status = '已預約'
+    void fetch("/api/transactions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        listingId: input.listing.id,
+        bookId: input.book.id,
+        buyerId: state.profile.id,
+        sellerId: input.listing.sellerId,
+        selectedLocation: input.selectedLocation,
+        selectedDate: input.selectedDate,
+        selectedTimeSlot: input.selectedTimeSlot,
+        buyerMessage: input.buyerMessage,
+      }),
+    }).catch(() => null);
+
     pushToast(`已送出「${input.book.title}」面交預約！`);
     return tx;
   };

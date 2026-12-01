@@ -15,7 +15,6 @@ import {
   MapPin,
   MessageCircle,
   PlusCircle,
-  RefreshCw,
   Repeat,
   ShieldCheck,
   Star,
@@ -24,6 +23,7 @@ import {
 import { CYCU_COLLEGES, CYCU_DEPARTMENTS } from "@/data/mockCatalog";
 import { useRebook } from "@/context/RebookContext";
 import { useChat } from "@/context/ChatContext";
+import { normalizeIsbn } from "@/lib/isbn";
 import { BookCoverArt } from "@/components/BookCoverArt";
 import { BookingModal } from "@/components/BookingModal";
 import { WishlistModal } from "@/components/WishlistModal";
@@ -52,8 +52,6 @@ export default function BookDetailPage() {
   const [bookingListing, setBookingListing] = useState<BookListing | null>(null);
   const [inspectSeller, setInspectSeller] = useState<SellerSummary | null>(null);
   const [wishlistOpen, setWishlistOpen] = useState(false);
-  const [libraryChecking, setLibraryChecking] = useState(false);
-  const [libraryCheckedAt, setLibraryCheckedAt] = useState<string | null>(null);
 
   const book = books.find((b) => b.id === params.id);
 
@@ -101,38 +99,33 @@ export default function BookDetailPage() {
       ? Math.min(...allActiveListings.map((l) => l.price))
       : null;
 
+  const normalizedBookIsbn = normalizeIsbn(book.isbn ?? "");
+  const cleanIsbn13 =
+    normalizedBookIsbn.valid && normalizedBookIsbn.isbn13
+      ? normalizedBookIsbn.isbn13
+      : null;
+  const bookstoreSearchKeyword = cleanIsbn13 ?? book.title;
+
   const bookstoreLinks = [
     {
       name: "博客來",
-      url: `https://search.books.com.tw/search/query/key/${encodeURIComponent(book.isbn)}/cat/all`,
+      url: `https://search.books.com.tw/search/query/key/${encodeURIComponent(bookstoreSearchKeyword)}/cat/all`,
     },
     {
       name: "誠品線上",
-      url: `https://www.eslite.com/Search?keyword=${encodeURIComponent(book.isbn)}`,
+      url: `https://www.eslite.com/Search?keyword=${encodeURIComponent(bookstoreSearchKeyword)}`,
     },
     {
       name: "金石堂",
-      url: `https://www.kingstone.com.tw/search/key/${encodeURIComponent(book.isbn)}`,
+      url: `https://www.kingstone.com.tw/search/key/${encodeURIComponent(bookstoreSearchKeyword)}`,
     },
     {
       name: "天瓏網路書店",
-      url: `https://www.tenlong.com.tw/search?keyword=${encodeURIComponent(book.title)}`,
+      url: `https://www.tenlong.com.tw/search?keyword=${encodeURIComponent(bookstoreSearchKeyword)}`,
     },
   ];
 
-  const handleSimulateLibraryCheck = () => {
-    setLibraryChecking(true);
-    setTimeout(() => {
-      setLibraryChecking(false);
-      setLibraryCheckedAt(
-        new Date().toLocaleTimeString("zh-TW", {
-          hour: "2-digit",
-          minute: "2-digit",
-          second: "2-digit",
-        })
-      );
-    }, 650);
-  };
+  const cycuLibraryUrl = `https://cylis.cycu.edu.tw/search~S1*cht?/X${encodeURIComponent(bookstoreSearchKeyword)}`;
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
@@ -238,7 +231,7 @@ export default function BookDetailPage() {
               <div>
                 <dt className="text-xs text-slate-400">ISBN-13</dt>
                 <dd className="mt-0.5 font-mono font-bold text-slate-800">
-                  {book.isbn}
+                  {cleanIsbn13 ?? "暫無 ISBN（自編或待補）"}
                 </dd>
               </div>
             </dl>
@@ -285,7 +278,7 @@ export default function BookDetailPage() {
               中原大學圖書館館藏查詢
             </h2>
             <span className="rounded-full border border-sky-200 bg-white px-2.5 py-0.5 text-[11px] font-bold text-sky-700">
-              示範模擬資料（尚未串接館藏 API）
+              待串接校方館藏系統
             </span>
           </div>
 
@@ -293,47 +286,21 @@ export default function BookDetailPage() {
             <p className="font-bold text-slate-900">
               {book.libraryHolding.branch}
             </p>
-            <div className="mt-2 grid grid-cols-2 gap-2 text-xs">
-              <div>
-                <span className="text-slate-400">借閱狀態：</span>
-                <span className="font-bold text-teal-700">
-                  {book.libraryHolding.statusText}
-                </span>
-              </div>
-              <div>
-                <span className="text-slate-400">可借／總冊數：</span>
-                <span className="font-bold text-slate-800">
-                  {book.libraryHolding.availableCopies} /{" "}
-                  {book.libraryHolding.totalCopies} 冊
-                </span>
-              </div>
-              <div className="col-span-2">
-                <span className="text-slate-400">索書號與館藏地：</span>
-                <span className="font-mono font-semibold text-slate-800">
-                  {book.libraryHolding.callNumber}
-                </span>{" "}
-                · {book.libraryHolding.locationNote}
-              </div>
-            </div>
+            <p className="mt-1 text-xs text-slate-500">
+              點擊下方按鈕可直接開啟中原大學張靜愚紀念圖書館館藏查詢系統，確認本書目前可借閱冊數與架位。
+            </p>
           </div>
 
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={handleSimulateLibraryCheck}
-              disabled={libraryChecking}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#2B7FA3]/25 bg-white px-3.5 py-2 text-xs font-bold text-[#2B7FA3] transition hover:bg-[#E8F5F8] disabled:opacity-60"
+            <a
+              href={cycuLibraryUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#2B7FA3] px-4 py-2.5 text-xs font-bold text-white transition hover:bg-[#1e5bb8]"
             >
-              <RefreshCw
-                className={`h-3.5 w-3.5 ${libraryChecking ? "animate-spin" : ""}`}
-              />
-              {libraryChecking ? "模擬查詢館藏中..." : "重新模擬查詢館藏狀態"}
-            </button>
-            {libraryCheckedAt && (
-              <span className="text-[11px] text-slate-500">
-                最後模擬查詢：{libraryCheckedAt}
-              </span>
-            )}
+              <ExternalLink className="h-3.5 w-3.5" />
+              前往中原圖書館查詢本書館藏
+            </a>
           </div>
         </div>
 

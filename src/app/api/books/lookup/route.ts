@@ -16,6 +16,7 @@ interface GoogleBooksVolume {
     authors?: string[];
     publisher?: string;
     publishedDate?: string;
+    industryIdentifiers?: Array<{ type?: string; identifier?: string }>;
     imageLinks?: {
       thumbnail?: string;
       smallThumbnail?: string;
@@ -102,8 +103,185 @@ async function queryOpenLibrary(isbn: string): Promise<BookLookupResponse["book"
   }
 }
 
+async function queryGoogleBooksByTitle(titleQuery: string): Promise<BookLookupResponse["book"] | null> {
+  const apiKey = process.env.GOOGLE_BOOKS_API_KEY;
+  for (const q of [`intitle:${titleQuery}`, titleQuery]) {
+    const endpoint = `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&maxResults=5${
+      apiKey ? `&key=${encodeURIComponent(apiKey)}` : ""
+    }`;
+    try {
+      const res = await fetch(endpoint, {
+        next: { revalidate: 3600 },
+        signal: AbortSignal.timeout(6500),
+      });
+      if (!res.ok) continue;
+      const data = (await res.json()) as { items?: GoogleBooksVolume[] };
+      const items = data.items ?? [];
+      // 優先挑選有 ISBN 的結果
+      const picked =
+        items.find((it) => (it.volumeInfo?.industryIdentifiers?.length ?? 0) > 0) ??
+        items[0];
+      const info = picked?.volumeInfo;
+      if (!info?.title) continue;
+
+      const ids = info.industryIdentifiers ?? [];
+      const rawIsbn =
+        ids.find((i) => i.type === "ISBN_13")?.identifier ??
+        ids.find((i) => i.type === "ISBN_10")?.identifier ??
+        "";
+      const norm = rawIsbn ? normalizeIsbn(rawIsbn) : null;
+      const fullTitle = info.subtitle ? `${info.title}：${info.subtitle}` : info.title;
+
+      return {
+        title: fullTitle,
+        author: info.authors?.join(" / ") || "",
+        publisher: info.publisher || "",
+        edition: "第 1 版",
+        publishYear: parseYear(info.publishedDate),
+        isbn13: norm?.isbn13 ?? "",
+        isbn10: norm?.isbn10 ?? undefined,
+        coverUrl: toHttpsUrl(info.imageLinks?.thumbnail || info.imageLinks?.smallThumbnail),
+      };
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
+async function queryOpenLibraryByTitle(titleQuery: string): Promise<BookLookupResponse["book"] | null> {
+  const endpoint = `https://openlibrary.org/search.json?title=${encodeURIComponent(titleQuery)}&limit=5&fields=title,author_name,publisher,first_publish_year,isbn,cover_i`;
+  try {
+    const res = await fetch(endpoint, {
+      next: { revalidate: 3600 },
+      signal: AbortSignal.timeout(6500),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      docs?: Array<{
+        title?: string;
+        author_name?: string[];
+        publisher?: string[];
+        first_publish_year?: number;
+        isbn?: string[];
+        cover_i?: number;
+      }>;
+    };
+    const docs = data.docs ?? [];
+    const picked = docs.find((d) => (d.isbn?.length ?? 0) > 0) ?? docs[0];
+    if (!picked?.title) return null;
+
+    const norm = picked.isbn
+      ?.map((i) => normalizeIsbn(i))
+      .find((n) => n.valid && n.isbn13);
+
+    return {
+      title: picked.title,
+      author: picked.author_name?.slice(0, 3).join(" / ") || "",
+      publisher: picked.publisher?.[0] || "",
+      edition: "第 1 版",
+      publishYear: picked.first_publish_year ?? new Date().getFullYear(),
+      isbn13: norm?.isbn13 ?? "",
+      isbn10: norm?.isbn10 ?? undefined,
+      coverUrl: picked.cover_i
+        ? `https://covers.openlibrary.org/b/id/${picked.cover_i}-M.jpg`
+        : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function GET(req: NextRequest) {
-  const rawIsbn = req.nextUrl.searchParams.get("isbn") ?? "";
+  const rawIsbn = (req.nextUrl.searchParams.get("isbn") ?? "").trim();
+  const rawTitle = (
+    req.nextUrl.searchParams.get("title") ??
+    req.nextUrl.searchParams.get("q") ??
+    ""
+  ).trim();
+  const allCourses = getAllCourseOptions();
+
+  // ── 模式 A：若未傳 ISBN 但有傳書名，透過 Google Books / Open Library 依書名自動補全書目與 ISBN ──
+  if (!rawIsbn && rawTitle) {
+    const supabase = getServerSupabase();
+    if (supabase) {
+      const { data: dbByTitle } = await supabase
+        .from("books")
+        .select("*")
+        .ilike("title", `%${rawTitle}%`)
+        .limit(1)
+        .maybeSingle();
+
+      if (dbByTitle) {
+        const authorsArr = Array.isArray(dbByTitle.authors)
+          ? (dbByTitle.authors as string[]).join(" / ")
+          : String(dbByTitle.author ?? "");
+        return NextResponse.json({
+          found: true,
+          source: "catalog_db",
+          normalizedIsbn13: dbByTitle.isbn_13 ?? null,
+          normalizedIsbn10: dbByTitle.isbn_10 ?? null,
+          existingBookId: dbByTitle.id,
+          book: {
+            title: dbByTitle.title,
+            author: authorsArr,
+            publisher: dbByTitle.publisher ?? "",
+            edition: dbByTitle.edition ?? "第 1 版",
+            publishYear: dbByTitle.publish_year ?? new Date().getFullYear(),
+            isbn13: dbByTitle.isbn_13 ?? "",
+            coverUrl: dbByTitle.cover_url ?? undefined,
+          },
+          matchedCourses: matchCoursesByTitle(dbByTitle.title, allCourses, 5).map((c) => ({
+            ...c,
+            usageCount: 1,
+            matchReason: "keyword_match" as const,
+          })),
+        } satisfies BookLookupResponse);
+      }
+    }
+
+    const gbBook = await queryGoogleBooksByTitle(rawTitle);
+    if (gbBook) {
+      return NextResponse.json({
+        found: true,
+        source: "google_books",
+        normalizedIsbn13: gbBook.isbn13 || null,
+        normalizedIsbn10: gbBook.isbn10 || null,
+        book: gbBook,
+        matchedCourses: matchCoursesByTitle(gbBook.title, allCourses, 5).map((c) => ({
+          ...c,
+          usageCount: 0,
+          matchReason: "keyword_match" as const,
+        })),
+      } satisfies BookLookupResponse);
+    }
+
+    const olBook = await queryOpenLibraryByTitle(rawTitle);
+    if (olBook) {
+      return NextResponse.json({
+        found: true,
+        source: "open_library",
+        normalizedIsbn13: olBook.isbn13 || null,
+        normalizedIsbn10: olBook.isbn10 || null,
+        book: olBook,
+        matchedCourses: matchCoursesByTitle(olBook.title, allCourses, 5).map((c) => ({
+          ...c,
+          usageCount: 0,
+          matchReason: "keyword_match" as const,
+        })),
+      } satisfies BookLookupResponse);
+    }
+
+    return NextResponse.json({
+      found: false,
+      source: "not_found",
+      normalizedIsbn13: null,
+      normalizedIsbn10: null,
+      matchedCourses: [],
+      message: `找不到「${rawTitle}」的外部書目資料，請確認書名拼寫或手動補齊。`,
+    } satisfies BookLookupResponse);
+  }
+
   const normalized = normalizeIsbn(rawIsbn);
 
   if (!normalized.valid || !normalized.isbn13) {
@@ -122,7 +300,6 @@ export async function GET(req: NextRequest) {
 
   const targetIsbn13 = normalized.isbn13;
   const targetIsbn10 = normalized.isbn10;
-  const allCourses = getAllCourseOptions();
 
   // 1. 第一順位：查詢 Supabase 書本圖鑑主表
   const supabase = getServerSupabase();

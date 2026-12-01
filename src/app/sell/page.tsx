@@ -214,7 +214,68 @@ function SellPageWizard({
     setAiConditionInfo(suggestion);
   };
 
-  const handleCandidatePicked = (candidate: CoverCandidate, photo: string) => {
+  const [isLookingUpTitle, setIsLookingUpTitle] = useState(false);
+
+  const handleTitleLookup = async (
+    targetTitle: string,
+    fallbackCandidate?: CoverCandidate,
+    fallbackPhoto?: string
+  ) => {
+    const cleanTitle = targetTitle.trim();
+    if (cleanTitle.length < 2) {
+      pushToast("請先輸入至少 2 個字的書名再查詢", "warning");
+      return;
+    }
+    setIsLookingUpTitle(true);
+    try {
+      const res = await fetch(
+        `/api/books/lookup?title=${encodeURIComponent(cleanTitle)}`
+      );
+      const data = (await res.json()) as BookLookupResponse;
+      if (data.found && data.book) {
+        if (data.existingBookId) setExistingBookId(data.existingBookId);
+        if (!title.trim() || !fallbackCandidate) setTitle(data.book.title);
+        if (data.book.author && (!author.trim() || !fallbackCandidate?.author)) {
+          setAuthor(data.book.author);
+        }
+        if (data.book.publisher && (!publisher.trim() || !fallbackCandidate?.publisher)) {
+          setPublisher(data.book.publisher);
+        }
+        if (data.book.isbn13) {
+          setIsbn(data.book.isbn13);
+        }
+        if (data.book.publishYear) {
+          setPublishYear(data.book.publishYear);
+        }
+        if (data.book.coverUrl && !fallbackPhoto) {
+          setCoverUrl(data.book.coverUrl);
+        }
+        if (data.matchedCourses.length > 0) {
+          setRecommendedCourses(data.matchedCourses);
+        }
+        setLookupSource(data.source);
+        setLookupMessage(
+          data.book.isbn13
+            ? `已透過書名自動補全 ISBN-13（${data.book.isbn13}）與書目資訊！`
+            : "已帶入外部書目資訊，請確認欄位是否正確。"
+        );
+        pushToast(
+          data.book.isbn13 ? `已自動補全 ISBN：${data.book.isbn13}` : "已查到外部書目資訊",
+          "success"
+        );
+      } else if (!fallbackCandidate) {
+        pushToast("查無相符外部書目，可手動補齊或留空 ISBN", "info");
+      }
+    } catch {
+      if (!fallbackCandidate) {
+        pushToast("書名查詢逾時，請稍後再試", "warning");
+      }
+    } finally {
+      setIsLookingUpTitle(false);
+    }
+  };
+
+  const handleCandidatePicked = async (candidate: CoverCandidate, photo: string) => {
     applyConditionSuggestion(candidate.conditionSuggestion);
     if (candidate.isbn13) {
       // 有 ISBN：走瀑布流查詢以帶出圖鑑紀錄與中原課程歸類
@@ -226,8 +287,9 @@ function SellPageWizard({
     applyFallbackBook({ candidate, photo });
     setRecommendedCourses([]);
     setLookupSource(candidate.source);
-    setLookupMessage("已依封面辨識結果帶入書目（此書無 ISBN 資料，請確認或補齊）。");
+    setLookupMessage("已依封面辨識結果帶入書目，正在嘗試依書名自動補全 ISBN...");
     setStep(2);
+    void handleTitleLookup(candidate.title, candidate, photo);
   };
 
   const handleManualWithPhoto = (
@@ -465,7 +527,7 @@ function SellPageWizard({
         existingBookId,
         title: title.trim(),
         author: author.trim(),
-        isbn: isbn.trim() || "無 ISBN（自編教材）",
+        isbn: isbn.trim(),
         publisher: publisher.trim() || "未指定出版社",
         edition: edition.trim() || "第 1 版",
         publishYear: Number(publishYear) || new Date().getFullYear(),
@@ -799,14 +861,29 @@ function SellPageWizard({
                 <label className="mb-1 block text-xs font-bold text-slate-700">
                   書名 *
                 </label>
-                <input
-                  type="text"
-                  required
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  placeholder="請輸入完整書名"
-                  className="w-full rounded-xl border border-[#DCECEF] bg-[#F7FBFC] px-3 py-2.5 text-sm font-semibold text-slate-900 outline-none focus:border-[#2B7FA3]"
-                />
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <input
+                    type="text"
+                    required
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    placeholder="請輸入完整書名（例：Skillful 3 Reading and Writing）"
+                    className="min-w-0 flex-1 rounded-xl border border-[#DCECEF] bg-[#F7FBFC] px-3 py-2.5 text-sm font-semibold text-slate-900 outline-none focus:border-[#2B7FA3]"
+                  />
+                  <button
+                    type="button"
+                    disabled={isLookingUpTitle || title.trim().length < 2}
+                    onClick={() => void handleTitleLookup(title)}
+                    className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[#2B7FA3]/30 bg-[#E8F5F8] px-3.5 py-2.5 text-xs font-bold text-[#2B7FA3] hover:bg-[#d8eaf5] disabled:opacity-50"
+                  >
+                    {isLookingUpTitle ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Search className="h-3.5 w-3.5" />
+                    )}
+                    依書名補全 ISBN
+                  </button>
+                </div>
               </div>
 
               <div>

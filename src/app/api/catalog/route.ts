@@ -1,0 +1,147 @@
+import { NextResponse } from "next/server";
+import { getServerSupabase } from "@/lib/supabase/server";
+import {
+  BookCard,
+  BookCondition,
+  BookListing,
+  GradeLevel,
+  ListingMode,
+  MeetupLocation,
+  NotesLevel,
+} from "@/types/rebook";
+
+function mapDbMode(tradeType?: string): ListingMode {
+  if (tradeType === "捐贈" || tradeType === "免費捐贈") return "免費捐贈";
+  if (tradeType === "交換" || tradeType === "開放交換") return "開放交換";
+  return "出售";
+}
+
+export async function GET() {
+  const supabase = getServerSupabase();
+  if (!supabase) {
+    return NextResponse.json({
+      source: "local_fallback",
+      books: [],
+      listings: [],
+    });
+  }
+
+  try {
+    const { data: bookRows, error: booksErr } = await supabase
+      .from("books")
+      .select("*")
+      .order("created_at", { ascending: false });
+
+    const { data: listingRows, error: listingsErr } = await supabase
+      .from("listings")
+      .select(
+        `
+        *,
+        seller:users ( id, nickname, department, grade, rating_avg, completed_trades )
+      `
+      )
+      .in("status", ["上架中", "active", "已預約", "reserved"])
+      .order("created_at", { ascending: false });
+
+    if (booksErr || listingsErr || !bookRows) {
+      return NextResponse.json({
+        source: "local_fallback",
+        books: [],
+        listings: [],
+      });
+    }
+
+    const books: BookCard[] = bookRows.map((b: Record<string, unknown>) => {
+      const authorsArr = Array.isArray(b.authors)
+        ? (b.authors as string[]).join(" / ")
+        : String(b.author ?? "");
+      const deptId = String(b.department_id ?? "im");
+      const grade = (["大一", "大二", "大三", "大四"].includes(String(b.grade))
+        ? String(b.grade)
+        : "大二") as GradeLevel;
+
+      return {
+        id: String(b.id),
+        catalogCode: String(b.course_code ?? `CYCU-${deptId.toUpperCase()}-101`),
+        title: String(b.title ?? ""),
+        author: authorsArr,
+        isbn: String(b.isbn_13 ?? b.isbn ?? ""),
+        isbn10: b.isbn_10 ? String(b.isbn_10) : undefined,
+        publisher: String(b.publisher ?? ""),
+        edition: String(b.edition ?? "第 1 版"),
+        publishYear: Number(b.publish_year ?? new Date().getFullYear()),
+        collegeId: "business",
+        departmentId: deptId,
+        grade,
+        courseName: String(b.course_name ?? "課程教材"),
+        instructor: String(b.instructor ?? "授課教師"),
+        coverUrl: b.cover_url ? String(b.cover_url) : undefined,
+        coverPalette: {
+          bgFrom: "#2B7FA3",
+          bgTo: "#0EA5E9",
+          badge: "校內流轉",
+        },
+        newBookPrice: Number(b.list_price ?? 600),
+        libraryHolding: {
+          branch: "中原大學 張靜愚紀念圖書館",
+          callNumber: "待串接校方館藏系統",
+          totalCopies: 0,
+          availableCopies: 0,
+          statusText: "待串接校方館藏系統",
+          locationNote: "可點擊前往中原圖書館館藏網頁查詢",
+        },
+        tags: [grade],
+      };
+    });
+
+    const listings: BookListing[] = (listingRows ?? []).map(
+      (l: Record<string, unknown>) => {
+        const seller = (l.seller as Record<string, unknown> | null) ?? null;
+        const sellerName = seller?.nickname ? String(seller.nickname) : "中原賣家";
+        const sellerDept = seller?.department
+          ? `${seller.department} ${seller.grade ?? ""}`.trim()
+          : "中原大學";
+        const status = String(l.status ?? "上架中");
+        const isAvailable = status === "上架中" || status === "active";
+
+        return {
+          id: String(l.id),
+          bookId: String(l.book_id),
+          sellerId: String(l.seller_id),
+          sellerName,
+          sellerDepartment: sellerDept,
+          sellerAvatarColor: "#2B7FA3",
+          sellerRating: Number(seller?.rating_avg ?? 5.0),
+          sellerCompletedCount: Number(seller?.completed_trades ?? 0),
+          mode: mapDbMode(String(l.trade_type ?? "出售")),
+          price: Number(l.price ?? 0),
+          condition: (l.condition as BookCondition) ?? "良好",
+          notesLevel: (l.notes as NotesLevel) ?? "少量重點畫線",
+          meetupLocations: (Array.isArray(l.meetup_locations)
+            ? l.meetup_locations
+            : ["全人村"]) as MeetupLocation[],
+          meetupDateRange: "平日皆可",
+          meetupTimeSlots: Array.isArray(l.meetup_times)
+            ? (l.meetup_times as string[])
+            : ["12:10 - 13:00"],
+          note: l.description ? String(l.description) : undefined,
+          images: Array.isArray(l.images) ? (l.images as string[]) : undefined,
+          createdAt: String(l.created_at ?? new Date().toISOString()).slice(0, 10),
+          isAvailable,
+        };
+      }
+    );
+
+    return NextResponse.json({
+      source: "supabase",
+      books,
+      listings,
+    });
+  } catch {
+    return NextResponse.json({
+      source: "local_fallback",
+      books: [],
+      listings: [],
+    });
+  }
+}
