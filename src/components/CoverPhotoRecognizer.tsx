@@ -414,6 +414,7 @@ export function CoverPhotoRecognizer({
         ocrAvailable: boolean;
         provider?: string | null;
         lines: string[];
+        geminiError?: string | null;
         conditionAnalysis?: AiConditionSuggestion;
         structured?: {
           title: string;
@@ -424,6 +425,11 @@ export function CoverPhotoRecognizer({
           isbn13?: string;
         };
       };
+      if (data.geminiError && !data.ocrAvailable) {
+        setSearchMessage(
+          `AI 雲端視覺暫時無法使用（${data.geminiError}），已改用離線辨識；若書名不準請直接於下方輸入書名搜尋。`
+        );
+      }
       if (
         data.ocrAvailable &&
         (data.lines?.length > 0 || data.structured || data.conditionAnalysis)

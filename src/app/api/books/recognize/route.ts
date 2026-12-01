@@ -79,6 +79,7 @@ export async function POST(req: NextRequest) {
 
   // 1. Gemini Vision（最高準確率，直接辨識結構化書目 + 書況等級推薦）
   const geminiKey = clientGeminiKey || process.env.GEMINI_API_KEY;
+  let geminiErrorMsg: string | null = null;
   if (geminiKey) {
     try {
       const prompt = [
@@ -104,23 +105,45 @@ export async function POST(req: NextRequest) {
       if (mainImg) parts.push({ inlineData: mainImg });
       if (condImg) parts.push({ inlineData: condImg });
 
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            contents: [{ parts }],
-            generationConfig: {
-              temperature: 0.1,
-              responseMimeType: "application/json",
-            },
-          }),
-          signal: AbortSignal.timeout(20000),
-        }
-      );
+      const GEMINI_MODELS = [
+        "gemini-3.8-flash",
+        "gemini-flash-latest",
+        "gemini-3-flash-preview",
+        "gemini-3.1-flash-lite-preview",
+      ];
 
-      if (res.ok) {
+      let res: Response | null = null;
+      for (const modelName of GEMINI_MODELS) {
+        try {
+          const attempt = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(geminiKey)}`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                contents: [{ parts }],
+                generationConfig: {
+                  temperature: 0.1,
+                  responseMimeType: "application/json",
+                },
+              }),
+              signal: AbortSignal.timeout(15000),
+            }
+          );
+          if (attempt.ok) {
+            res = attempt;
+            break;
+          }
+          geminiErrorMsg = `Gemini (${modelName}) 回傳 ${attempt.status}`;
+          if (attempt.status === 400 || attempt.status === 401 || attempt.status === 403) {
+            break; // 金鑰無效或無權限，無需重試其他模型
+          }
+        } catch {
+          geminiErrorMsg = `Gemini (${modelName}) 連線逾時`;
+        }
+      }
+
+      if (res && res.ok) {
         const data = (await res.json()) as {
           candidates?: Array<{
             content?: { parts?: Array<{ text?: string }> };
@@ -247,5 +270,10 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  return NextResponse.json({ ocrAvailable: false, provider: null, lines: [] });
+  return NextResponse.json({
+    ocrAvailable: false,
+    provider: null,
+    lines: [],
+    geminiError: geminiErrorMsg,
+  });
 }

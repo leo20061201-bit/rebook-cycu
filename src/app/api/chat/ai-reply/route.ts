@@ -99,26 +99,37 @@ export async function POST(req: NextRequest) {
         .filter(Boolean)
         .join("\n\n");
 
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: { temperature: 0.7, maxOutputTokens: 160 },
-          }),
-          signal: AbortSignal.timeout(10000),
-        }
-      );
+      for (const modelName of [
+        "gemini-3.8-flash",
+        "gemini-flash-latest",
+        "gemini-3-flash-preview",
+        "gemini-3.1-flash-lite-preview",
+      ]) {
+        try {
+          const res = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(geminiKey)}`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                contents: [{ parts: [{ text: prompt }] }],
+                generationConfig: { temperature: 0.7, maxOutputTokens: 160 },
+              }),
+              signal: AbortSignal.timeout(8000),
+            }
+          );
 
-      if (res.ok) {
-        const data = (await res.json()) as {
-          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-        };
-        const aiText = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-        if (aiText) {
-          return NextResponse.json({ reply: aiText, provider: "gemini" });
+          if (res.ok) {
+            const data = (await res.json()) as {
+              candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+            };
+            const aiText = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+            if (aiText) {
+              return NextResponse.json({ reply: aiText, provider: "gemini" });
+            }
+          }
+        } catch {
+          // try next model
         }
       }
     } catch {
