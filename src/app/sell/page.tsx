@@ -97,7 +97,7 @@ function SellPageWizard({
   const [isbnQuery, setIsbnQuery] = useState(prefilledBook?.isbn ?? "");
   const [isLookingUp, setIsLookingUp] = useState(false);
   const [lookupSource, setLookupSource] = useState<
-    BookLookupResponse["source"] | null
+    BookLookupResponse["source"] | "gemini_ai" | null
   >(prefilledBook ? "catalog_db" : null);
   const [lookupMessage, setLookupMessage] = useState<string>("");
 
@@ -196,6 +196,7 @@ function SellPageWizard({
       setTitle(fallback.candidate.title);
       setAuthor(fallback.candidate.author);
       setPublisher(fallback.candidate.publisher);
+      if (fallback.candidate.edition) setEdition(fallback.candidate.edition);
       setPublishYear(fallback.candidate.publishYear);
     }
     const cover = fallback.candidate?.coverUrl || fallback.photo;

@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import {
+  AlertTriangle,
   BookOpen,
   Camera,
   CheckCircle2,
@@ -24,14 +25,26 @@ export interface AiConditionSuggestion {
   conditionReason?: string;
 }
 
+export interface GeminiCoverAnalysis {
+  title: string;
+  edition: string | null;
+  authors: string[];
+  publisher: string;
+  isbn: string | null;
+  searchKeywords: string;
+  conditionLevel: "全新" | "九成新" | "八成新" | "七成新以下";
+  conditionNote: string;
+}
+
 export interface CoverCandidate {
   title: string;
   author: string;
   publisher: string;
+  edition?: string;
   publishYear: number;
   isbn13?: string;
   coverUrl?: string;
-  source: "catalog_db" | "google_books" | "open_library";
+  source: "catalog_db" | "google_books" | "open_library" | "gemini_ai";
   conditionSuggestion?: AiConditionSuggestion;
 }
 
@@ -58,7 +71,17 @@ const SOURCE_LABEL: Record<CoverCandidate["source"], string> = {
   catalog_db: "本站圖鑑",
   google_books: "Google Books",
   open_library: "Open Library",
+  gemini_ai: "Gemini AI 辨識",
 };
+
+function mapConditionLevel(
+  level?: string
+): BookCondition {
+  if (level === "全新") return "全新";
+  if (level === "九成新") return "近全新";
+  if (level === "七成新以下") return "普通";
+  return "良好";
+}
 
 /** 驗證 ISBN 檢查碼，避免 OCR 誤判的數字串 */
 function isValidIsbnChecksum(raw: string): boolean {
@@ -145,7 +168,139 @@ async function loadImageElement(src: string): Promise<HTMLImageElement> {
   });
 }
 
-/** 將圖片縮小為最長邊 1600px 的 JPEG */
+/** 將圖片等比例壓縮（長邊最大 1024px、JPEG 品質 0.8），並回傳純 Base64 字串（不含前綴） */
+async function compressForGeminiBase64(dataUrl: string): Promise<string> {
+  const img = await loadImageElement(dataUrl);
+  const maxSide = 1024;
+  const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(img.width * scale));
+  canvas.height = Math.max(1, Math.round(img.height * scale));
+  const ctx = canvas.getContext("2d");
+  if (!ctx) {
+    return dataUrl.replace(/^data:image\/[a-zA-Z+]+;base64,/, "");
+  }
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  const compressed = canvas.toDataURL("image/jpeg", 0.8);
+  return compressed.replace(/^data:image\/[a-zA-Z+]+;base64,/, "");
+}
+
+/**
+ * 直接呼叫 Gemini Vision API（優先 gemini-2.5-flash，若新 Key 遇到 404/503 則自動備援新版模型）
+ */
+async function callDirectGeminiVision(
+  pureBase64: string,
+  apiKey: string,
+  condBase64?: string
+): Promise<{ ok: true; data: GeminiCoverAnalysis } | { ok: false; error: string }> {
+  const prompt = [
+    "請仔細辨識這張書籍照片（封面、封底或書況實拍），並嚴格只回傳以下 JSON 結構（不要 markdown code block）：",
+    "{",
+    '  "title": "完整書名（包含主標題與副標題，例如 Skillful 3 Reading and Writing）",',
+    '  "edition": "版次（例如 Third Edition，若無則為 null）",',
+    '  "authors": ["作者名稱"],',
+    '  "publisher": "出版社名稱",',
+    '  "isbn": "若封面上有印 ISBN 則填入，否則為 null",',
+    '  "searchKeywords": "最適合拿去搜尋 Google Books API 的精簡英文或中文書名關鍵字",',
+    '  "conditionLevel": "根據封面磨損、折痕、髒污評估書況（回傳：全新 / 九成新 / 八成新 / 七成新以下）",',
+    '  "conditionNote": "簡短描述封面外觀狀況（15字內）"',
+    "}",
+  ].join("\n");
+
+  const parts: Array<
+    { text: string } | { inlineData: { mimeType: string; data: string } }
+  > = [{ text: prompt }, { inlineData: { mimeType: "image/jpeg", data: pureBase64 } }];
+  if (condBase64) {
+    parts.push({ inlineData: { mimeType: "image/jpeg", data: condBase64 } });
+  }
+
+  const models = [
+    "gemini-2.5-flash",
+    "gemini-3.8-flash",
+    "gemini-flash-latest",
+    "gemini-3-flash-preview",
+  ];
+
+  let lastError = "Gemini API 連線失敗";
+  for (const model of models) {
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [{ parts }],
+            generationConfig: {
+              temperature: 0.1,
+              responseMimeType: "application/json",
+            },
+          }),
+          signal: AbortSignal.timeout(18000),
+        }
+      );
+
+      if (!res.ok) {
+        let detail = "";
+        try {
+          const errBody = (await res.json()) as { error?: { message?: string } };
+          detail = errBody.error?.message ?? "";
+        } catch {
+          // ignore
+        }
+        if (res.status === 400 || res.status === 401 || res.status === 403) {
+          return {
+            ok: false,
+            error: `Gemini API Key 無效或無權限（HTTP ${res.status}）${detail ? `：${detail}` : ""}`,
+          };
+        }
+        if (res.status === 429) {
+          return {
+            ok: false,
+            error: "Gemini API 額度已達上限或請求過於頻繁（HTTP 429），請稍後再試或改用本機 OCR。",
+          };
+        }
+        lastError = `Gemini (${model}) 暫時無法回應（HTTP ${res.status}）`;
+        continue; // 404 / 503 自動嘗試備援模型
+      }
+
+      const json = (await res.json()) as {
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      };
+      const rawText = json.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
+      const match = rawText.match(/\{[\s\S]*\}/);
+      if (!match) {
+        lastError = "Gemini 回傳格式非預期 JSON";
+        continue;
+      }
+
+      const parsed = JSON.parse(match[0]) as Partial<GeminiCoverAnalysis>;
+      return {
+        ok: true,
+        data: {
+          title: (parsed.title ?? "").trim(),
+          edition: parsed.edition && parsed.edition !== "null" ? String(parsed.edition).trim() : null,
+          authors: Array.isArray(parsed.authors)
+            ? parsed.authors.map((a) => String(a).trim()).filter(Boolean)
+            : [],
+          publisher: (parsed.publisher ?? "").trim(),
+          isbn: parsed.isbn && parsed.isbn !== "null" ? String(parsed.isbn).trim() : null,
+          searchKeywords: (parsed.searchKeywords ?? parsed.title ?? "").trim(),
+          conditionLevel: (["全新", "九成新", "八成新", "七成新以下"].includes(
+            String(parsed.conditionLevel)
+          )
+            ? parsed.conditionLevel
+            : "八成新") as GeminiCoverAnalysis["conditionLevel"],
+          conditionNote: (parsed.conditionNote ?? "封面外觀正常").trim().slice(0, 20),
+        },
+      };
+    } catch {
+      lastError = "網路連線逾時或異常，無法連接 Gemini API";
+    }
+  }
+
+  return { ok: false, error: lastError };
+}
 async function downscaleImage(file: File): Promise<string> {
   const dataUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
@@ -235,6 +390,8 @@ export function CoverPhotoRecognizer({
   const [progress, setProgress] = useState(0);
   const [ocrLines, setOcrLines] = useState<string[]>([]);
   const [ocrProvider, setOcrProvider] = useState<string>("");
+  const [geminiResult, setGeminiResult] = useState<GeminiCoverAnalysis | null>(null);
+  const [geminiError, setGeminiError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [candidates, setCandidates] = useState<CoverCandidate[]>([]);
   const [searching, setSearching] = useState(false);
@@ -488,6 +645,42 @@ export function CoverPhotoRecognizer({
     }
   };
 
+  const runLocalTesseractFallback = async (
+    targetPhoto: string,
+    condSugg?: AiConditionSuggestion
+  ) => {
+    setPhase("processing");
+    setGeminiError(null);
+    setStatusText("使用本機離線 OCR 辨識文字中...");
+    let lines: string[] = [];
+    try {
+      lines = await runBrowserOcr(targetPhoto);
+      setOcrProvider("瀏覽器端高對比 Tesseract OCR");
+    } catch {
+      lines = [];
+      setOcrProvider("");
+    }
+    setOcrLines(lines);
+
+    const textIsbn = extractIsbnFromText(lines.join("\n"));
+    if (textIsbn) {
+      setStatusText(`從文字中辨識到 ISBN：${textIsbn}`);
+      onIsbnFound(textIsbn, targetPhoto, condSugg);
+      return;
+    }
+
+    const q = buildQueryFromLines(lines);
+    setQuery(q);
+    setPhase("results");
+    if (!lines.length || !q) {
+      setSearchMessage(
+        "辨識到的有效文字較少，請確認封面光線充足、文字清晰，或直接輸入書名搜尋。"
+      );
+      return;
+    }
+    await searchCandidates(q);
+  };
+
   const handleFile = async (file: File | undefined) => {
     if (!file) return;
     if (!file.type.startsWith("image/")) {
@@ -498,9 +691,12 @@ export function CoverPhotoRecognizer({
     setPhase("processing");
     setCandidates([]);
     setOcrLines([]);
+    setGeminiResult(null);
+    setGeminiError(null);
+    setConditionSuggestion(undefined);
     setSearchMessage("");
     setProgress(0);
-    setStatusText("正在強化影像畫質...");
+    setStatusText("正在壓縮與處理封面圖片...");
 
     let dataUrl = "";
     try {
@@ -512,25 +708,78 @@ export function CoverPhotoRecognizer({
     }
     setPhoto(dataUrl);
 
-    // Step A: 多區域條碼偵測
+    // ── 分支 A：已設定本機 Gemini API Key -> 直接呼叫 Gemini Vision API（不執行 Tesseract OCR） ──
+    if (geminiKey) {
+      setStatusText("✨ 正在透過 Gemini Vision AI 辨識書目與封面書況...");
+      try {
+        const pureBase64 = await compressForGeminiBase64(dataUrl);
+        const condBase64 = conditionPhoto
+          ? await compressForGeminiBase64(conditionPhoto)
+          : undefined;
+        const result = await callDirectGeminiVision(
+          pureBase64,
+          geminiKey,
+          condBase64
+        );
+
+        if (!result.ok) {
+          setGeminiError(result.error);
+          setPhase("results");
+          return;
+        }
+
+        const ai = result.data;
+        setGeminiResult(ai);
+
+        const mappedCondition = mapConditionLevel(ai.conditionLevel);
+        const condSugg: AiConditionSuggestion = {
+          condition: mappedCondition,
+          conditionNotes: ai.conditionNote,
+          conditionReason: `AI 評估為「${ai.conditionLevel}」：${ai.conditionNote}`,
+        };
+        setConditionSuggestion(condSugg);
+
+        const normIsbn = ai.isbn ? normalizeIsbn(ai.isbn) : null;
+        const validIsbn13 =
+          normIsbn?.valid && normIsbn.isbn13 ? normIsbn.isbn13 : undefined;
+        const autoQuery = validIsbn13 || ai.searchKeywords || ai.title;
+
+        setQuery(autoQuery);
+        setPhase("results");
+
+        const geminiCandidate: CoverCandidate = {
+          title: ai.title || autoQuery,
+          author: ai.authors.join(" / "),
+          publisher: ai.publisher,
+          edition: ai.edition ?? undefined,
+          publishYear: new Date().getFullYear(),
+          isbn13: validIsbn13,
+          coverUrl: dataUrl,
+          source: "gemini_ai",
+          conditionSuggestion: condSugg,
+        };
+
+        // 自動觸發 Google Books / 書目搜尋（無需手動再按搜尋）
+        await searchCandidates(autoQuery, geminiCandidate);
+        return;
+      } catch {
+        setGeminiError("呼叫 Gemini Vision API 時發生未預期錯誤，請重試或改用本機 OCR。");
+        setPhase("results");
+        return;
+      }
+    }
+
+    // ── 分支 B：未設定本機 Gemini API Key -> 條碼掃描 + 伺服器 OCR + 降級本機 Tesseract OCR ──
     setStatusText("掃描照片中的 ISBN 條碼...");
     const barcodeIsbn = await tryDecodeBarcode(dataUrl);
     if (barcodeIsbn) {
       setStatusText(`偵測到 ISBN 條碼：${barcodeIsbn}`);
       if ("vibrate" in navigator) navigator.vibrate?.(100);
-      let condSugg: AiConditionSuggestion | undefined;
-      if (conditionPhoto || geminiKey) {
-        setStatusText("條碼已掃描，同步透過 AI 評估書況中...");
-        const aiRes = await tryServerOcr(dataUrl, conditionPhoto);
-        condSugg = aiRes?.conditionAnalysis;
-        if (condSugg) setConditionSuggestion(condSugg);
-      }
-      onIsbnFound(barcodeIsbn, dataUrl, condSugg);
+      onIsbnFound(barcodeIsbn, dataUrl, undefined);
       return;
     }
 
-    // Step B: 伺服器端 AI Vision / Cloud Vision -> 本地高對比 Tesseract OCR
-    setStatusText("AI 辨識封面書目與書況中...");
+    setStatusText("檢查伺服器端視覺辨識服務...");
     const serverRes = await tryServerOcr(dataUrl, conditionPhoto);
     const condSugg = serverRes?.conditionAnalysis;
     if (condSugg) setConditionSuggestion(condSugg);
@@ -549,6 +798,7 @@ export function CoverPhotoRecognizer({
         title: st.title,
         author: st.author,
         publisher: st.publisher,
+        edition: st.edition || undefined,
         publishYear: st.publishYear ?? new Date().getFullYear(),
         isbn13: st.isbn13,
         coverUrl: dataUrl,
@@ -558,40 +808,22 @@ export function CoverPhotoRecognizer({
       return;
     }
 
-    let lines: string[] = [];
-    if (serverRes) {
-      lines = serverRes.lines;
+    if (serverRes && serverRes.lines.length > 0) {
       setOcrProvider(serverRes.provider);
-    } else {
-      try {
-        lines = await runBrowserOcr(dataUrl);
-        setOcrProvider("瀏覽器端高對比 Tesseract OCR");
-      } catch {
-        lines = [];
-        setOcrProvider("");
+      setOcrLines(serverRes.lines);
+      const textIsbn = extractIsbnFromText(serverRes.lines.join("\n"));
+      if (textIsbn) {
+        onIsbnFound(textIsbn, dataUrl, condSugg);
+        return;
       }
-    }
-    setOcrLines(lines);
-
-    // Step C: 檢查 OCR 文字內是否直接包含合法 ISBN（如封底或版權頁）
-    const textIsbn = extractIsbnFromText(lines.join("\n"));
-    if (textIsbn) {
-      setStatusText(`從文字中辨識到 ISBN：${textIsbn}`);
-      onIsbnFound(textIsbn, dataUrl, condSugg);
+      const q = buildQueryFromLines(serverRes.lines);
+      setQuery(q);
+      setPhase("results");
+      if (q) await searchCandidates(q);
       return;
     }
 
-    // Step D: 智慧書名萃取與多來源書目比對
-    const q = buildQueryFromLines(lines);
-    setQuery(q);
-    setPhase("results");
-    if (!lines.length || !q) {
-      setSearchMessage(
-        "辨識到的有效文字較少，請確認封面光線充足、文字清晰，或直接輸入書名搜尋。"
-      );
-      return;
-    }
-    await searchCandidates(q);
+    await runLocalTesseractFallback(dataUrl, condSugg);
   };
 
   const handleConditionFile = async (file: File | undefined) => {
@@ -609,6 +841,8 @@ export function CoverPhotoRecognizer({
     setPhoto("");
     setConditionPhoto("");
     setConditionSuggestion(undefined);
+    setGeminiResult(null);
+    setGeminiError(null);
     setCandidates([]);
     setOcrLines([]);
     setQuery("");
@@ -654,15 +888,22 @@ export function CoverPhotoRecognizer({
       {/* AI Key 設定列（選填：若伺服器尚未設定 GEMINI_API_KEY 可於此設定） */}
       <div className="rounded-xl border border-[#DCECEF] bg-white px-3.5 py-2.5 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1.5 font-bold text-slate-700">
-            <Sparkles className="h-3.5 w-3.5 text-[#2B7FA3]" />
-            AI 封面與書況影像辨識（Gemini Vision）
-            {geminiKey && (
-              <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
-                ✓ 已設定本機 Key
-              </span>
+          <div className="space-y-0.5">
+            <span className="inline-flex items-center gap-1.5 font-bold text-slate-700">
+              <Sparkles className="h-3.5 w-3.5 text-[#2B7FA3]" />
+              AI 封面與書況影像辨識（Gemini Vision）
+              {geminiKey && (
+                <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                  ✓ 已啟用本機 API Key
+                </span>
+              )}
+            </span>
+            {!geminiKey && (
+              <p className="text-[11px] text-amber-700">
+                輸入本機 Gemini API Key 可啟用高精準度 AI 封面辨識（未設定將退回離線 OCR）。
+              </p>
             )}
-          </span>
+          </div>
           <button
             type="button"
             onClick={() => setShowKeyBox((v) => !v)}
@@ -795,35 +1036,102 @@ export function CoverPhotoRecognizer({
 
             {phase === "results" && (
               <>
-                {conditionSuggestion && (
-                  <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
-                    <span className="font-extrabold">
-                      ✨ AI 推薦書況：{conditionSuggestion.condition}
-                    </span>
-                    {conditionSuggestion.notesLevel && (
-                      <span className="ml-2 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold">
-                        {conditionSuggestion.notesLevel}
-                      </span>
-                    )}
-                    {conditionSuggestion.conditionReason && (
-                      <p className="mt-0.5 text-[11px] text-emerald-800">
-                        {conditionSuggestion.conditionReason}
-                      </p>
-                    )}
+                {geminiError && (
+                  <div className="space-y-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-900">
+                    <div className="flex items-start gap-2 font-bold">
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+                      <span>{geminiError}</span>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void runLocalTesseractFallback(photo, conditionSuggestion)}
+                        className="rounded-lg bg-white px-3 py-1.5 font-bold text-rose-800 ring-1 ring-rose-200 hover:bg-rose-100"
+                      >
+                        改用本機 OCR 辨識
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowKeyBox(true)}
+                        className="rounded-lg bg-rose-700 px-3 py-1.5 font-bold text-white hover:bg-rose-800"
+                      >
+                        檢查／更換 API Key
+                      </button>
+                    </div>
                   </div>
                 )}
 
-                {ocrLines.length > 0 && (
-                  <details className="rounded-xl border border-[#DCECEF] bg-[#F7FBFC] p-3 text-xs">
-                    <summary className="cursor-pointer font-bold text-slate-700">
-                      辨識到的封面文字（{ocrLines.length} 行{ocrProvider ? ` · ${ocrProvider}` : ""}）
-                    </summary>
-                    <ul className="mt-2 space-y-0.5 font-mono text-[11px] text-slate-600">
-                      {ocrLines.slice(0, 15).map((l, i) => (
-                        <li key={i}>{l}</li>
-                      ))}
-                    </ul>
-                  </details>
+                {geminiResult ? (
+                  <div className="space-y-2 rounded-2xl border border-teal-200 bg-teal-50/70 p-3.5 text-xs text-teal-950">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 font-extrabold text-teal-900">
+                        <Sparkles className="h-4 w-4 text-teal-600" />
+                        ✨ Gemini Vision AI 辨識結果
+                      </span>
+                      <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                        書況預估：{geminiResult.conditionLevel}
+                      </span>
+                    </div>
+                    <dl className="grid gap-1.5 rounded-xl bg-white/80 p-2.5 sm:grid-cols-2">
+                      <div className="sm:col-span-2">
+                        <dt className="text-[10px] text-slate-400">辨識書名</dt>
+                        <dd className="font-bold text-slate-900">{geminiResult.title || "未辨識出書名"}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] text-slate-400">版次</dt>
+                        <dd className="font-semibold text-slate-800">{geminiResult.edition || "未標註"}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] text-slate-400">作者</dt>
+                        <dd className="font-semibold text-slate-800">
+                          {geminiResult.authors.length > 0 ? geminiResult.authors.join(" / ") : "未標註"}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] text-slate-400">出版社</dt>
+                        <dd className="font-semibold text-slate-800">{geminiResult.publisher || "未標註"}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] text-slate-400">AI 書況評估</dt>
+                        <dd className="font-semibold text-emerald-800">
+                          {geminiResult.conditionLevel}（{geminiResult.conditionNote}）
+                        </dd>
+                      </div>
+                    </dl>
+                  </div>
+                ) : (
+                  <>
+                    {conditionSuggestion && (
+                      <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
+                        <span className="font-extrabold">
+                          ✨ AI 推薦書況：{conditionSuggestion.condition}
+                        </span>
+                        {conditionSuggestion.notesLevel && (
+                          <span className="ml-2 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold">
+                            {conditionSuggestion.notesLevel}
+                          </span>
+                        )}
+                        {conditionSuggestion.conditionReason && (
+                          <p className="mt-0.5 text-[11px] text-emerald-800">
+                            {conditionSuggestion.conditionReason}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    {ocrLines.length > 0 && (
+                      <details className="rounded-xl border border-[#DCECEF] bg-[#F7FBFC] p-3 text-xs">
+                        <summary className="cursor-pointer font-bold text-slate-700">
+                          辨識到的封面文字（{ocrLines.length} 行{ocrProvider ? ` · ${ocrProvider}` : ""}）
+                        </summary>
+                        <ul className="mt-2 space-y-0.5 font-mono text-[11px] text-slate-600">
+                          {ocrLines.slice(0, 15).map((l, i) => (
+                            <li key={i}>{l}</li>
+                          ))}
+                        </ul>
+                      </details>
+                    )}
+                  </>
                 )}
 
                 <form
