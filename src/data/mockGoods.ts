@@ -13,136 +13,47 @@ export const GOODS_CATEGORIES: readonly GoodsCategoryTuple[] = [
   [
     "stationery",
     "文具用品",
-    `<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg" fill="none">
-      <circle cx="60" cy="60" r="52" fill="#e7effb"/>
-      <rect x="28" y="26" width="46" height="64" rx="10" fill="#ffffff" stroke="#1e5bb8" stroke-width="4"/>
-      <rect x="28" y="26" width="12" height="64" rx="5" fill="#1e5bb8"/>
-      <line x1="48" y1="42" x2="66" y2="42" stroke="#8fb4ea" stroke-width="4" stroke-linecap="round"/>
-      <line x1="48" y1="54" x2="66" y2="54" stroke="#8fb4ea" stroke-width="4" stroke-linecap="round"/>
-      <line x1="48" y1="66" x2="60" y2="66" stroke="#8fb4ea" stroke-width="4" stroke-linecap="round"/>
-      <g transform="translate(68 38) rotate(24)">
-        <rect x="0" y="6" width="14" height="44" rx="4" fill="#f2c14e" stroke="#232d3d" stroke-width="3"/>
-        <rect x="0" y="6" width="14" height="9" rx="3" fill="#ec6a5a" stroke="#232d3d" stroke-width="3"/>
-        <polygon points="0,50 14,50 7,62" fill="#efe4d6" stroke="#232d3d" stroke-width="3" stroke-linejoin="round"/>
-        <polygon points="5,58 9,58 7,62" fill="#232d3d"/>
-      </g>
-    </svg>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="0 0 120 120" aria-hidden="true"><rect x="22" y="20" width="46" height="70" rx="5" fill="#2f6fbd"/><rect x="28" y="20" width="4" height="70" fill="#1e4f8f"/><rect x="38" y="34" width="22" height="3" rx="1.5" fill="#fff" opacity=".8"/><rect x="38" y="42" width="16" height="3" rx="1.5" fill="#fff" opacity=".6"/><g transform="rotate(25 85 60)"><rect x="80" y="24" width="12" height="62" fill="#f2c14e"/><polygon points="80,86 92,86 86,100" fill="#f3d9b1"/><polygon points="83,93 89,93 86,100" fill="#3b3b3b"/><rect x="80" y="18" width="12" height="8" fill="#e8806a"/></g></svg>`,
   ],
   [
     "calc",
     "計算機",
-    `<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg" fill="none">
-      <circle cx="60" cy="60" r="52" fill="#e7effb"/>
-      <rect x="30" y="20" width="60" height="80" rx="14" fill="#1e5bb8"/>
-      <rect x="38" y="29" width="44" height="20" rx="6" fill="#e1e9dd"/>
-      <line x1="58" y1="39" x2="75" y2="39" stroke="#2e9d62" stroke-width="4" stroke-linecap="round"/>
-      <rect x="39" y="57" width="11" height="9" rx="3" fill="#ffffff"/>
-      <rect x="54.5" y="57" width="11" height="9" rx="3" fill="#ffffff"/>
-      <rect x="70" y="57" width="11" height="9" rx="3" fill="#f2c14e"/>
-      <rect x="39" y="70" width="11" height="9" rx="3" fill="#ffffff"/>
-      <rect x="54.5" y="70" width="11" height="9" rx="3" fill="#ffffff"/>
-      <rect x="70" y="70" width="11" height="9" rx="3" fill="#f2c14e"/>
-      <rect x="39" y="83" width="26.5" height="9" rx="3" fill="#8fb4ea"/>
-      <rect x="70" y="83" width="11" height="9" rx="3" fill="#ec6a5a"/>
-    </svg>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="0 0 120 120" aria-hidden="true"><rect x="30" y="14" width="60" height="92" rx="8" fill="#3d4a5c"/><rect x="38" y="22" width="44" height="18" rx="3" fill="#bfe3d0"/><circle cx="42" cy="54" r="4.5" fill="#aab4c3"/><circle cx="54" cy="54" r="4.5" fill="#aab4c3"/><circle cx="66" cy="54" r="4.5" fill="#aab4c3"/><circle cx="78" cy="54" r="4.5" fill="#f2a65a"/><circle cx="42" cy="67" r="4.5" fill="#aab4c3"/><circle cx="54" cy="67" r="4.5" fill="#aab4c3"/><circle cx="66" cy="67" r="4.5" fill="#aab4c3"/><circle cx="78" cy="67" r="4.5" fill="#f2a65a"/><circle cx="42" cy="80" r="4.5" fill="#aab4c3"/><circle cx="54" cy="80" r="4.5" fill="#aab4c3"/><circle cx="66" cy="80" r="4.5" fill="#aab4c3"/><circle cx="78" cy="80" r="4.5" fill="#f2a65a"/><circle cx="42" cy="93" r="4.5" fill="#aab4c3"/><circle cx="54" cy="93" r="4.5" fill="#aab4c3"/><circle cx="66" cy="93" r="4.5" fill="#aab4c3"/><circle cx="78" cy="93" r="4.5" fill="#f2a65a"/></svg>`,
   ],
   [
     "dorm",
     "宿舍用品",
-    `<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg" fill="none">
-      <circle cx="60" cy="60" r="52" fill="#efe4d6"/>
-      <path d="M36 92 C36 84 84 84 84 92 L84 96 L36 96 Z" fill="#1e5bb8"/>
-      <path d="M64 86 L68 58 L54 40" stroke="#232d3d" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
-      <circle cx="68" cy="58" r="4.5" fill="#f2c14e"/>
-      <path d="M32 48 L50 28 L66 42 L44 58 Z" fill="#f2c14e" stroke="#232d3d" stroke-width="3.5" stroke-linejoin="round"/>
-      <path d="M33 56 C38 62 46 62 50 56" stroke="#ec6a5a" stroke-width="4" stroke-linecap="round"/>
-      <line x1="30" y1="64" x2="26" y2="70" stroke="#f2c14e" stroke-width="3" stroke-linecap="round"/>
-      <line x1="40" y1="68" x2="39" y2="75" stroke="#f2c14e" stroke-width="3" stroke-linecap="round"/>
-      <line x1="51" y1="66" x2="54" y2="72" stroke="#f2c14e" stroke-width="3" stroke-linecap="round"/>
-    </svg>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="0 0 120 120" aria-hidden="true"><ellipse cx="60" cy="100" rx="24" ry="5" fill="#b9a98f"/><rect x="56" y="62" width="8" height="38" fill="#8c7a5e"/><polygon points="36,62 84,62 74,30 46,30" fill="#f2c14e"/><ellipse cx="60" cy="30" rx="14" ry="3" fill="#f7da8a"/><circle cx="60" cy="66" r="5" fill="#fff6c9"/></svg>`,
   ],
   [
     "tech",
     "3C 電子",
-    `<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg" fill="none">
-      <circle cx="60" cy="60" r="52" fill="#e7effb"/>
-      <rect x="26" y="24" width="42" height="72" rx="10" fill="#232d3d"/>
-      <rect x="31" y="32" width="32" height="52" rx="5" fill="#8fb4ea"/>
-      <circle cx="47" cy="89" r="3" fill="#ffffff"/>
-      <path d="M58 58 C58 40 94 40 94 58" stroke="#1e5bb8" stroke-width="5" stroke-linecap="round"/>
-      <rect x="53" y="56" width="11" height="20" rx="5.5" fill="#ec6a5a"/>
-      <rect x="88" y="56" width="11" height="20" rx="5.5" fill="#ec6a5a"/>
-      <circle cx="47" cy="48" r="7" fill="#f2c14e"/>
-    </svg>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="0 0 120 120" aria-hidden="true"><rect x="62" y="30" width="38" height="70" rx="7" fill="#2b3340"/><rect x="66" y="38" width="30" height="50" rx="3" fill="#7fb6e8"/><path d="M14 70a22 22 0 0 1 44 0" fill="none" stroke="#e8806a" stroke-width="6"/><rect x="10" y="66" width="10" height="22" rx="5" fill="#e8806a"/><rect x="52" y="66" width="10" height="22" rx="5" fill="#e8806a"/></svg>`,
   ],
   [
     "art",
     "美術用品",
-    `<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg" fill="none">
-      <circle cx="60" cy="60" r="52" fill="#fdeef2"/>
-      <path d="M58 26 C35 26 22 44 24 64 C26 84 44 92 64 90 C78 88 86 78 82 68 C78 60 68 62 66 56 C64 50 74 44 74 36 C74 28 66 26 58 26 Z" fill="#efe4d6" stroke="#232d3d" stroke-width="3.5"/>
-      <circle cx="42" cy="46" r="6" fill="#ec6a5a"/>
-      <circle cx="56" cy="39" r="5.5" fill="#f2c14e"/>
-      <circle cx="37" cy="63" r="6" fill="#1e5bb8"/>
-      <circle cx="50" cy="76" r="5.5" fill="#2e9d62"/>
-      <circle cx="71" cy="74" r="5" fill="#ffffff" stroke="#232d3d" stroke-width="2.5"/>
-      <g transform="translate(68 22) rotate(28)">
-        <rect x="4" y="18" width="8" height="46" rx="4" fill="#1e5bb8"/>
-        <path d="M4 18 C2 8 8 2 10 10 C12 14 12 18 12 18 Z" fill="#ec6a5a"/>
-      </g>
-    </svg>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="0 0 120 120" aria-hidden="true"><path d="M60 28c-26 0-44 16-44 36s16 30 34 30c10 0 8-10 14-12s20 4 24-10c6-22-6-44-28-44z" fill="#f0dfc0"/><circle cx="40" cy="56" r="6" fill="#e8806a"/><circle cx="56" cy="44" r="6" fill="#f2c14e"/><circle cx="74" cy="48" r="6" fill="#4fa985"/><circle cx="82" cy="66" r="6" fill="#2f6fbd"/><g transform="rotate(-35 90 90)"><rect x="86" y="62" width="6" height="40" rx="3" fill="#8c5a3c"/><rect x="86" y="58" width="6" height="8" fill="#c9ced6"/><path d="M86 58q3-14 6 0z" fill="#d4583c"/></g></svg>`,
   ],
   [
     "eng",
     "工程用品",
-    `<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg" fill="none">
-      <circle cx="60" cy="60" r="52" fill="#e1e9dd"/>
-      <polygon points="24,88 24,30 82,88" fill="#f2c14e" stroke="#232d3d" stroke-width="3.5" stroke-linejoin="round"/>
-      <polygon points="36,76 36,52 60,76" fill="#e1e9dd" stroke="#232d3d" stroke-width="3" stroke-linejoin="round"/>
-      <circle cx="78" cy="34" r="7" fill="#1e5bb8"/>
-      <line x1="78" y1="22" x2="78" y2="27" stroke="#232d3d" stroke-width="4" stroke-linecap="round"/>
-      <line x1="75" y1="40" x2="60" y2="88" stroke="#1e5bb8" stroke-width="4.5" stroke-linecap="round"/>
-      <line x1="81" y1="40" x2="96" y2="88" stroke="#1e5bb8" stroke-width="4.5" stroke-linecap="round"/>
-      <path d="M66 64 Q78 70 90 64" stroke="#ec6a5a" stroke-width="3.5" stroke-linecap="round"/>
-    </svg>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="0 0 120 120" aria-hidden="true"><polygon points="18,102 18,22 92,102" fill="#9ccbe8" stroke="#2f6fbd" stroke-width="3" stroke-linejoin="round"/><polygon points="30,90 30,50 66,90" fill="#fbfaf6" stroke="#2f6fbd" stroke-width="2"/><path d="M18 34h8M18 46h6M18 58h8M18 70h6M18 82h8" stroke="#2f6fbd" stroke-width="2"/><path d="M98 30L84 96M98 30l10 64" stroke="#555" stroke-width="4" stroke-linecap="round"/><circle cx="98" cy="28" r="6" fill="#e8806a"/></svg>`,
   ],
   [
     "life",
     "生活用品",
-    `<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg" fill="none">
-      <circle cx="60" cy="60" r="52" fill="#e1f5ea"/>
-      <path d="M34 48 L76 48 L73 82 C72 89 66 94 55 94 C44 94 38 89 37 82 Z" fill="#ffffff" stroke="#1e5bb8" stroke-width="4" stroke-linejoin="round"/>
-      <path d="M76 54 L84 54 C90 54 93 59 93 64 C93 70 89 75 82 75 L74 75" stroke="#1e5bb8" stroke-width="4" stroke-linecap="round"/>
-      <rect x="42" y="56" width="26" height="10" rx="5" fill="#ec6a5a"/>
-      <path d="M44 38 C42 32 48 28 45 22" stroke="#2e9d62" stroke-width="3.5" stroke-linecap="round"/>
-      <path d="M56 36 C54 30 60 26 57 20" stroke="#2e9d62" stroke-width="3.5" stroke-linecap="round"/>
-      <path d="M68 38 C66 32 72 28 69 22" stroke="#2e9d62" stroke-width="3.5" stroke-linecap="round"/>
-    </svg>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="0 0 120 120" aria-hidden="true"><rect x="26" y="46" width="48" height="52" rx="8" fill="#6bb39a"/><path d="M74 58h8a10 10 0 0 1 0 24h-8" fill="none" stroke="#6bb39a" stroke-width="7"/><rect x="26" y="46" width="48" height="10" fill="#4f9a82"/><path d="M40 36c-6-8 6-10 0-18M56 36c-6-8 6-10 0-18" stroke="#b8c2cc" stroke-width="3" fill="none" stroke-linecap="round"/></svg>`,
   ],
   [
     "bag",
     "包包／配件",
-    `<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg" fill="none">
-      <circle cx="60" cy="60" r="52" fill="#e7effb"/>
-      <path d="M48 30 C48 22 72 22 72 30" stroke="#232d3d" stroke-width="4.5" stroke-linecap="round"/>
-      <rect x="32" y="32" width="56" height="62" rx="20" fill="#1e5bb8"/>
-      <path d="M32 52 C32 42 88 42 88 52 L88 58 L32 58 Z" fill="#8fb4ea"/>
-      <rect x="41" y="64" width="38" height="22" rx="8" fill="#ffffff"/>
-      <rect x="52" y="52" width="16" height="8" rx="4" fill="#f2c14e"/>
-      <line x1="48" y1="71" x2="72" y2="71" stroke="#ec6a5a" stroke-width="3.5" stroke-linecap="round"/>
-    </svg>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="0 0 120 120" aria-hidden="true"><path d="M44 30a16 14 0 0 1 32 0" fill="none" stroke="#7a5a3c" stroke-width="5"/><rect x="26" y="30" width="68" height="72" rx="20" fill="#d4856a"/><rect x="38" y="68" width="44" height="26" rx="8" fill="#b96a50"/><rect x="50" y="78" width="20" height="4" rx="2" fill="#f2c14e"/><path d="M26 50h68" stroke="#b96a50" stroke-width="3"/></svg>`,
   ],
   [
     "other",
     "其他",
-    `<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg" fill="none">
-      <circle cx="60" cy="60" r="52" fill="#efe4d6"/>
-      <rect x="28" y="42" width="64" height="50" rx="8" fill="#f2c14e" stroke="#232d3d" stroke-width="3.5"/>
-      <polygon points="28,42 42,26 78,26 92,42" fill="#ffe08a" stroke="#232d3d" stroke-width="3.5" stroke-linejoin="round"/>
-      <line x1="60" y1="26" x2="60" y2="92" stroke="#232d3d" stroke-width="3"/>
-      <rect x="51" y="42" width="18" height="14" rx="2" fill="#ec6a5a"/>
-      <rect x="68" y="72" width="16" height="10" rx="3" fill="#ffffff" stroke="#232d3d" stroke-width="2"/>
-    </svg>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="0 0 120 120" aria-hidden="true"><polygon points="60,24 100,42 60,60 20,42" fill="#e3c48f"/><polygon points="20,42 60,60 60,102 20,84" fill="#c9a56a"/><polygon points="100,42 60,60 60,102 100,84" fill="#b58f52"/><polygon points="60,60 60,102 72,96 72,54" fill="#e8dcc0"/></svg>`,
   ],
 ] as const;
 

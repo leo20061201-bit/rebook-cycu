@@ -536,16 +536,15 @@ export default function GoodsPage() {
                 className="group block transition duration-200 hover:-translate-y-[3px]"
               >
                 <div
-                  className="aspect-square w-full overflow-hidden border p-2.5 sm:p-5 flex items-center justify-center rounded-[18px] sm:rounded-[28px]"
+                  className="aspect-square w-full overflow-hidden border p-[14%] flex items-center justify-center rounded-[18px] sm:rounded-[28px] bg-white"
                   style={{
-                    background: "var(--card)",
                     borderColor: "var(--border)",
                     boxShadow:
                       "0 1px 2px rgba(35,45,61,.06), 0 8px 24px -12px rgba(35,45,61,.25)",
                   }}
                 >
                   <div
-                    className="h-full w-full transition-transform duration-200 group-hover:scale-105"
+                    className="flex h-full w-full items-center justify-center [&_svg]:h-full [&_svg]:w-full transition-transform duration-200 group-hover:scale-105"
                     dangerouslySetInnerHTML={{ __html: svg }}
                   />
                 </div>
