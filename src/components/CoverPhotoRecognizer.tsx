@@ -245,15 +245,18 @@ export function CoverPhotoRecognizer({
   const condInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem("rebook_gemini_key") ?? "";
-      if (saved) {
-        setGeminiKey(saved);
-        setGeminiKeyDraft(saved);
+    const timer = setTimeout(() => {
+      try {
+        const saved = localStorage.getItem("rebook_gemini_key") ?? "";
+        if (saved) {
+          setGeminiKey(saved);
+          setGeminiKeyDraft(saved);
+        }
+      } catch {
+        // ignore storage errors
       }
-    } catch {
-      // ignore storage errors
-    }
+    }, 0);
+    return () => clearTimeout(timer);
   }, []);
 
   const saveGeminiKey = () => {
