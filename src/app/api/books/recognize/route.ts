@@ -16,7 +16,10 @@ export interface AiConditionAnalysis {
 }
 
 export interface StructuredCoverBook {
+  series?: string;
   title: string;
+  levelOrVolume?: string;
+  skillFocus?: string;
   author: string;
   publisher: string;
   edition: string;
@@ -85,7 +88,10 @@ export async function POST(req: NextRequest) {
       const prompt = [
         "你是大學教科書與二手書平台（中原大學 RE:BOOK）的 AI 辨識專家。請仔細分析附圖（可能是書籍封面、封底、版權頁，或書頁／書況實拍照；若附有兩張圖，請綜合判斷書目與書況），並只回傳純 JSON（不要 markdown code block）：",
         "{",
+        '  "series": "教材系列名稱（如 Skillful、Q: Skills for Success，無則空字串）",',
         '  "title": "完整書名（若有中文主書名與英文副書名可保留主書名；若僅拍內頁無法得知書名則空字串）",',
+        '  "levelOrVolume": "冊次或級數（如 3、Level 3，無則空字串）",',
+        '  "skillFocus": "技能方向（如 Reading and Writing、Listening & Speaking，無則空字串）",',
         '  "author": "作者（多人以 / 分隔，看不出則空字串）",',
         '  "publisher": "出版社（看不出則空字串）",',
         '  "edition": "版次，如 第5版 或 17th Edition（看不出則空字串）",',
@@ -153,7 +159,10 @@ export async function POST(req: NextRequest) {
         const jsonMatch = rawText.match(/\{[\s\S]*\}/);
         if (jsonMatch) {
           const parsed = JSON.parse(jsonMatch[0]) as {
+            series?: string;
             title?: string;
+            levelOrVolume?: string;
+            skillFocus?: string;
             author?: string;
             publisher?: string;
             edition?: string;
@@ -185,7 +194,10 @@ export async function POST(req: NextRequest) {
 
           const structured: StructuredCoverBook | undefined = parsed.title?.trim()
             ? {
+                series: (parsed.series ?? "").trim() || undefined,
                 title: parsed.title.trim(),
+                levelOrVolume: (parsed.levelOrVolume ?? "").trim() || undefined,
+                skillFocus: (parsed.skillFocus ?? "").trim() || undefined,
                 author: (parsed.author ?? "").trim(),
                 publisher: (parsed.publisher ?? "").trim(),
                 edition: (parsed.edition ?? "").trim(),

@@ -32,7 +32,10 @@ import {
   getAllCourseOptions,
   matchCoursesByTitle,
   normalizeIsbn,
+  validateISBN,
 } from "@/lib/isbn";
+import { verifyBookConsistency, VisionSignals } from "@/lib/bookVerification";
+import { saveVerifiedBookEntry } from "@/lib/verifiedBookCache";
 import {
   BookCard,
   BookCondition,
@@ -97,7 +100,7 @@ function SellPageWizard({
   const [isbnQuery, setIsbnQuery] = useState(prefilledBook?.isbn ?? "");
   const [isLookingUp, setIsLookingUp] = useState(false);
   const [lookupSource, setLookupSource] = useState<
-    BookLookupResponse["source"] | "gemini_ai" | null
+    BookLookupResponse["source"] | "gemini_ai" | "verified_cache" | null
   >(prefilledBook ? "catalog_db" : null);
   const [lookupMessage, setLookupMessage] = useState<string>("");
 
@@ -215,8 +218,39 @@ function SellPageWizard({
   };
 
   const [coverRecognizedTitle, setCoverRecognizedTitle] = useState<string>("");
+  const [visionSignals, setVisionSignals] = useState<VisionSignals | null>(null);
+  const [bookVerified, setBookVerified] = useState(false);
   const [mismatchWarning, setMismatchWarning] = useState<string | null>(null);
   const [isLookingUpTitle, setIsLookingUpTitle] = useState(false);
+
+  const handleMarkAsVerified = () => {
+    if (!title.trim()) {
+      pushToast("請先填寫書名再標記為已核對", "warning");
+      return;
+    }
+    const isbnCheck = isbn.trim() ? validateISBN(isbn.trim()) : null;
+    if (isbn.trim() && !isbnCheck?.valid) {
+      pushToast("ISBN 校驗碼無效，請確認 10 或 13 碼數字是否正確（無 ISBN 可留空）", "warning");
+      return;
+    }
+    if (isbnCheck?.valid && isbnCheck.isbn13) {
+      saveVerifiedBookEntry({
+        isbn13: isbnCheck.isbn13,
+        title: title.trim(),
+        author: author.trim(),
+        publisher: publisher.trim(),
+        edition: edition.trim() || "第 1 版",
+        publishYear: Number(publishYear) || new Date().getFullYear(),
+        series: visionSignals?.series ?? undefined,
+        levelOrVolume: visionSignals?.levelOrVolume ?? undefined,
+        skillFocus: visionSignals?.skillFocus ?? undefined,
+        coverUrl,
+      });
+    }
+    setBookVerified(true);
+    setMismatchWarning(null);
+    pushToast("已使用此書目並標記為已核對（已存入可複用快取）", "success");
+  };
 
   const checkTitleMismatch = (a: string, b: string) => {
     const cleanA = a.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, " ").trim();
@@ -251,12 +285,29 @@ function SellPageWizard({
       const data = (await res.json()) as BookLookupResponse;
       if (data.found && data.book) {
         const baseTitle = fallbackCandidate?.title || title.trim();
-        if (baseTitle && checkTitleMismatch(baseTitle, data.book.title)) {
+        const activeSignals: VisionSignals = visionSignals ?? {
+          title: baseTitle,
+          publisher: fallbackCandidate?.publisher || publisher,
+          edition: fallbackCandidate?.edition || edition,
+          series: fallbackCandidate?.series,
+          levelOrVolume: fallbackCandidate?.levelOrVolume,
+          skillFocus: fallbackCandidate?.skillFocus,
+        };
+        const consistency = baseTitle
+          ? verifyBookConsistency(activeSignals, data.book)
+          : null;
+        if (
+          consistency?.hasConflict ||
+          (baseTitle && checkTitleMismatch(baseTitle, data.book.title))
+        ) {
+          const reason =
+            consistency?.conflictReasons.join("；") ||
+            `外部資料庫回傳「${data.book.title}」與目前書名「${baseTitle}」明顯不同`;
           setMismatchWarning(
-            `外部資料庫回傳的書名「${data.book.title}」與目前書名「${baseTitle}」明顯不同（可能為不同系列或版本），已保留原書名，請核對封面與 ISBN 是否為同一本書！`
+            `${reason}。系統已保留原書名，請核對封面照片與 ISBN 是否為同一本書！`
           );
           if (!fallbackCandidate) {
-            pushToast("查到的書名與目前輸入不一致，請仔細核對", "warning");
+            pushToast("辨識結果需核對：查詢書目與目前書名不一致", "warning");
           }
           return;
         }
@@ -306,6 +357,22 @@ function SellPageWizard({
   const handleCandidatePicked = async (candidate: CoverCandidate, photo: string) => {
     applyConditionSuggestion(candidate.conditionSuggestion);
     setCoverRecognizedTitle(candidate.title);
+    if (candidate.visionSignals) setVisionSignals(candidate.visionSignals);
+    setBookVerified(candidate.source === "verified_cache");
+
+    if (candidate.consistency?.hasConflict) {
+      setMismatchWarning(
+        `辨識結果需核對：${candidate.consistency.conflictReasons.join("；")}`
+      );
+      setExistingBookId(undefined);
+      setIsbn(candidate.isbn13 ?? "");
+      applyFallbackBook({ candidate, photo });
+      setLookupSource(candidate.source);
+      setLookupMessage("此候選書目與封面特徵有衝突，請確認或手動修正欄位後再繼續。");
+      setStep(2);
+      return;
+    }
+
     setMismatchWarning(null);
     if (candidate.isbn13) {
       // 有 ISBN：走瀑布流查詢以帶出圖鑑紀錄與中原課程歸類
@@ -830,10 +897,43 @@ function SellPageWizard({
           {mismatchWarning && (
             <div className="flex items-start gap-2 rounded-2xl border border-rose-300 bg-rose-50 p-3.5 text-xs font-semibold text-rose-900">
               <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
-              <div className="space-y-0.5">
-                <p className="font-extrabold">⚠️ 偵測到書目與封面可能不一致</p>
+              <div className="flex-1 space-y-1">
+                <p className="font-extrabold">⚠️ 辨識結果需核對（偵測到書目衝突）</p>
                 <p>{mismatchWarning}</p>
+                <button
+                  type="button"
+                  onClick={handleMarkAsVerified}
+                  className="mt-1 inline-flex items-center gap-1 rounded-lg bg-rose-700 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-rose-800"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  使用此書目並標記為已核對
+                </button>
               </div>
+            </div>
+          )}
+          {!mismatchWarning && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#DCECEF] bg-[#F7FBFC] px-3.5 py-2.5 text-xs">
+              <span className="font-semibold text-slate-600">
+                {bookVerified ? (
+                  <span className="font-bold text-emerald-700">
+                    ✓ 已標記為已核對書目（已快取供日後復用）
+                  </span>
+                ) : (
+                  "請確認下方書名、版次、出版社與 ISBN 是否正確"
+                )}
+              </span>
+              <button
+                type="button"
+                onClick={handleMarkAsVerified}
+                className={`inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-[11px] font-bold transition ${
+                  bookVerified
+                    ? "bg-emerald-100 text-emerald-800"
+                    : "bg-[#2B7FA3] text-white hover:bg-[#1e5bb8]"
+                }`}
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                {bookVerified ? "已核對（更新快取）" : "使用此書目並標記為已核對"}
+              </button>
             </div>
           )}
           {coverRecognizedTitle &&

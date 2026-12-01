@@ -15,7 +15,13 @@ import {
   Search,
   Sparkles,
 } from "lucide-react";
-import { normalizeIsbn } from "@/lib/isbn";
+import { normalizeIsbn, validateISBN } from "@/lib/isbn";
+import {
+  ConsistencyResult,
+  verifyBookConsistency,
+  VisionSignals,
+} from "@/lib/bookVerification";
+import { findVerifiedBookInCache } from "@/lib/verifiedBookCache";
 import type { BookCondition, NotesLevel } from "@/types/rebook";
 
 export interface AiConditionSuggestion {
@@ -26,7 +32,10 @@ export interface AiConditionSuggestion {
 }
 
 export interface GeminiCoverAnalysis {
+  series: string | null;
   title: string;
+  levelOrVolume: string | null;
+  skillFocus: string | null;
   edition: string | null;
   authors: string[];
   publisher: string;
@@ -41,11 +50,16 @@ export interface CoverCandidate {
   author: string;
   publisher: string;
   edition?: string;
+  series?: string;
+  levelOrVolume?: string;
+  skillFocus?: string;
   publishYear: number;
   isbn13?: string;
   coverUrl?: string;
-  source: "catalog_db" | "google_books" | "open_library" | "gemini_ai";
+  source: "verified_cache" | "catalog_db" | "google_books" | "open_library" | "gemini_ai";
   conditionSuggestion?: AiConditionSuggestion;
+  consistency?: ConsistencyResult;
+  visionSignals?: VisionSignals;
 }
 
 interface CoverPhotoRecognizerProps {
@@ -68,6 +82,7 @@ interface CoverPhotoRecognizerProps {
 type Phase = "idle" | "processing" | "results";
 
 const SOURCE_LABEL: Record<CoverCandidate["source"], string> = {
+  verified_cache: "✓ 已核對快取",
   catalog_db: "本站圖鑑",
   google_books: "Google Books",
   open_library: "Open Library",
@@ -196,7 +211,10 @@ async function callDirectGeminiVision(
   const prompt = [
     "請仔細辨識這張書籍照片（封面、封底或書況實拍），並嚴格只回傳以下 JSON 結構（不要 markdown code block）：",
     "{",
+    '  "series": "教材系列名稱（例如 Skillful、Q: Skills for Success，若無則為 null）",',
     '  "title": "完整書名（包含主標題與副標題，例如 Skillful 3 Reading and Writing）",',
+    '  "levelOrVolume": "冊次或級數（例如 3、Level 3，若無則為 null）",',
+    '  "skillFocus": "技能方向（例如 Reading and Writing、Listening & Speaking，若無則為 null）",',
     '  "edition": "版次（例如 Third Edition，若無則為 null）",',
     '  "authors": ["作者名稱"],',
     '  "publisher": "出版社名稱",',
@@ -278,7 +296,16 @@ async function callDirectGeminiVision(
       return {
         ok: true,
         data: {
+          series: parsed.series && parsed.series !== "null" ? String(parsed.series).trim() : null,
           title: (parsed.title ?? "").trim(),
+          levelOrVolume:
+            parsed.levelOrVolume && parsed.levelOrVolume !== "null"
+              ? String(parsed.levelOrVolume).trim()
+              : null,
+          skillFocus:
+            parsed.skillFocus && parsed.skillFocus !== "null"
+              ? String(parsed.skillFocus).trim()
+              : null,
           edition: parsed.edition && parsed.edition !== "null" ? String(parsed.edition).trim() : null,
           authors: Array.isArray(parsed.authors)
             ? parsed.authors.map((a) => String(a).trim()).filter(Boolean)
@@ -430,7 +457,8 @@ export function CoverPhotoRecognizer({
 
   const searchCandidates = async (
     q: string,
-    extraCandidate?: CoverCandidate
+    extraCandidate?: CoverCandidate,
+    activeSignals?: VisionSignals
   ) => {
     const trimmed = q.trim();
     if (trimmed.length < 2 && !extraCandidate) {
@@ -440,32 +468,81 @@ export function CoverPhotoRecognizer({
     }
     setSearching(true);
     setSearchMessage("");
+
+    const signals: VisionSignals | undefined =
+      activeSignals ??
+      (geminiResult
+        ? {
+            series: geminiResult.series,
+            title: geminiResult.title,
+            levelOrVolume: geminiResult.levelOrVolume,
+            skillFocus: geminiResult.skillFocus,
+            edition: geminiResult.edition,
+            publisher: geminiResult.publisher,
+            isbn: geminiResult.isbn,
+          }
+        : undefined);
+
+    const cacheHit = findVerifiedBookInCache({
+      isbn: validateISBN(trimmed).valid ? trimmed : signals?.isbn,
+      title: signals?.title ?? trimmed,
+      series: signals?.series,
+      levelOrVolume: signals?.levelOrVolume,
+    });
+    const cachedCandidate: CoverCandidate | null = cacheHit
+      ? {
+          title: cacheHit.title,
+          author: cacheHit.author,
+          publisher: cacheHit.publisher,
+          edition: cacheHit.edition,
+          series: cacheHit.series,
+          levelOrVolume: cacheHit.levelOrVolume,
+          skillFocus: cacheHit.skillFocus,
+          publishYear: cacheHit.publishYear,
+          isbn13: cacheHit.isbn13,
+          coverUrl: cacheHit.coverUrl,
+          source: "verified_cache",
+          visionSignals: signals,
+        }
+      : null;
+
     try {
       const res = await fetch(`/api/books/search?q=${encodeURIComponent(trimmed)}`);
       const data = (await res.json()) as {
         candidates: CoverCandidate[];
         message?: string;
       };
-      const merged = extraCandidate
-        ? [
-            extraCandidate,
-            ...(data.candidates ?? []).filter(
-              (c) =>
-                (c.isbn13 && c.isbn13 !== extraCandidate.isbn13) ||
-                c.title.toLowerCase() !== extraCandidate.title.toLowerCase()
-            ),
-          ]
-        : (data.candidates ?? []);
+      const baseList: CoverCandidate[] = [];
+      if (cachedCandidate) baseList.push(cachedCandidate);
+      if (extraCandidate) baseList.push(extraCandidate);
+      for (const c of data.candidates ?? []) {
+        const dup = baseList.some(
+          (b) =>
+            (c.isbn13 && b.isbn13 === c.isbn13) ||
+            b.title.toLowerCase() === c.title.toLowerCase()
+        );
+        if (!dup) baseList.push(c);
+      }
 
-      setCandidates(merged);
-      if (!merged.length) {
+      const verifiedList = baseList.map((c) => {
+        const consistency = signals
+          ? verifyBookConsistency(signals, c)
+          : undefined;
+        return { ...c, consistency, visionSignals: signals };
+      });
+
+      setCandidates(verifiedList);
+      if (!verifiedList.length) {
         setSearchMessage(
           data.message ?? "找不到相符書目，可修改關鍵字重新搜尋，或直接手動填寫。"
         );
       }
     } catch {
-      setCandidates(extraCandidate ? [extraCandidate] : []);
-      if (!extraCandidate) {
+      const fallbackList = [cachedCandidate, extraCandidate].filter(
+        (x): x is CoverCandidate => Boolean(x)
+      );
+      setCandidates(fallbackList);
+      if (!fallbackList.length) {
         setSearchMessage("書目搜尋連線失敗，請稍後再試或直接手動填寫。");
       }
     } finally {
@@ -739,10 +816,30 @@ export function CoverPhotoRecognizer({
         };
         setConditionSuggestion(condSugg);
 
-        const normIsbn = ai.isbn ? normalizeIsbn(ai.isbn) : null;
+        const isbnCheck = ai.isbn ? validateISBN(ai.isbn) : null;
         const validIsbn13 =
-          normIsbn?.valid && normIsbn.isbn13 ? normIsbn.isbn13 : undefined;
-        const autoQuery = validIsbn13 || ai.searchKeywords || ai.title;
+          isbnCheck?.valid && isbnCheck.isbn13 ? isbnCheck.isbn13 : undefined;
+        const seriesComboQuery = [
+          ai.series,
+          ai.levelOrVolume,
+          ai.skillFocus,
+          ai.publisher,
+        ]
+          .filter(Boolean)
+          .join(" ");
+        const autoQuery =
+          validIsbn13 || ai.searchKeywords || seriesComboQuery || ai.title;
+
+        const signals: VisionSignals = {
+          series: ai.series,
+          title: ai.title,
+          levelOrVolume: ai.levelOrVolume,
+          skillFocus: ai.skillFocus,
+          edition: ai.edition,
+          publisher: ai.publisher,
+          authors: ai.authors,
+          isbn: validIsbn13 ?? null,
+        };
 
         setQuery(autoQuery);
         setPhase("results");
@@ -752,15 +849,19 @@ export function CoverPhotoRecognizer({
           author: ai.authors.join(" / "),
           publisher: ai.publisher,
           edition: ai.edition ?? undefined,
+          series: ai.series ?? undefined,
+          levelOrVolume: ai.levelOrVolume ?? undefined,
+          skillFocus: ai.skillFocus ?? undefined,
           publishYear: new Date().getFullYear(),
           isbn13: validIsbn13,
           coverUrl: dataUrl,
           source: "gemini_ai",
           conditionSuggestion: condSugg,
+          visionSignals: signals,
         };
 
-        // 自動觸發 Google Books / 書目搜尋（無需手動再按搜尋）
-        await searchCandidates(autoQuery, geminiCandidate);
+        // 自動觸發多源搜尋 + 一致性交叉比對（無需手動再按搜尋）
+        await searchCandidates(autoQuery, geminiCandidate, signals);
         return;
       } catch {
         setGeminiError("呼叫 Gemini Vision API 時發生未預期錯誤，請重試或改用本機 OCR。");
@@ -1204,15 +1305,27 @@ export function CoverPhotoRecognizer({
                           <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px]">
                             <span
                               className={`rounded-full px-1.5 py-0.5 font-bold ${
-                                c.source === "catalog_db"
-                                  ? "bg-teal-100 text-teal-800"
-                                  : "bg-slate-100 text-slate-600"
+                                c.source === "verified_cache"
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : c.source === "catalog_db" || c.source === "gemini_ai"
+                                    ? "bg-teal-100 text-teal-800"
+                                    : "bg-slate-100 text-slate-600"
                               }`}
                             >
                               {SOURCE_LABEL[c.source]}
                             </span>
                             {c.isbn13 && <span className="font-mono text-slate-400">ISBN {c.isbn13}</span>}
+                            {c.consistency?.hasConflict && (
+                              <span className="rounded-full bg-amber-100 px-1.5 py-0.5 font-bold text-amber-800">
+                                ⚠ 辨識結果需核對
+                              </span>
+                            )}
                           </p>
+                          {c.consistency?.hasConflict && (
+                            <p className="mt-1 text-[10px] font-semibold text-amber-700">
+                              {c.consistency.conflictReasons[0]}
+                            </p>
+                          )}
                         </div>
                         <CheckCircle2 className="h-5 w-5 shrink-0 text-slate-300" />
                       </button>
