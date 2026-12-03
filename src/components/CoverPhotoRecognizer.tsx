@@ -251,15 +251,14 @@ async function callDirectGeminiVision(
 
   const models = [
     "gemini-2.5-flash",
-    "gemini-3.8-flash",
+    "gemini-2.0-flash",
     "gemini-flash-latest",
-    "gemini-3-flash-preview",
   ];
 
   let lastError = "Gemini API 連線失敗";
   for (const model of models) {
     try {
-      let res = await fetch(
+      const res = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
         {
           method: "POST",
@@ -267,33 +266,14 @@ async function callDirectGeminiVision(
           body: JSON.stringify({
             systemInstruction: { parts: [{ text: systemPrompt }] },
             contents: [{ parts }],
-            tools: [{ googleSearch: {} }],
             generationConfig: {
               temperature: 0.1,
+              responseMimeType: "application/json",
             },
           }),
-          signal: AbortSignal.timeout(20000),
+          signal: AbortSignal.timeout(15000),
         }
       );
-
-      if (res.status === 400) {
-        res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              systemInstruction: { parts: [{ text: systemPrompt }] },
-              contents: [{ parts }],
-              generationConfig: {
-                temperature: 0.1,
-                responseMimeType: "application/json",
-              },
-            }),
-            signal: AbortSignal.timeout(18000),
-          }
-        );
-      }
 
       if (!res.ok) {
         let detail = "";
@@ -485,6 +465,8 @@ export function CoverPhotoRecognizer({
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const albumInputRef = useRef<HTMLInputElement>(null);
   const condInputRef = useRef<HTMLInputElement>(null);
+  const queryInputRef = useRef<HTMLInputElement>(null);
+  const recognitionCacheRef = useRef<Map<string, GeminiCoverAnalysis>>(new Map());
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -871,11 +853,11 @@ export function CoverPhotoRecognizer({
         const condBase64 = conditionPhoto
           ? await compressForGeminiBase64(conditionPhoto)
           : undefined;
-        const result = await callDirectGeminiVision(
-          pureBase64,
-          geminiKey,
-          condBase64
-        );
+        const cacheKey = `${pureBase64.slice(0, 80)}:${pureBase64.length}:${condBase64?.length ?? 0}`;
+        const cachedAi = recognitionCacheRef.current.get(cacheKey);
+        const result = cachedAi
+          ? ({ ok: true, data: cachedAi } as const)
+          : await callDirectGeminiVision(pureBase64, geminiKey, condBase64);
 
         if (!result.ok) {
           setGeminiError(result.error);
@@ -884,6 +866,7 @@ export function CoverPhotoRecognizer({
         }
 
         const ai = result.data;
+        recognitionCacheRef.current.set(cacheKey, ai);
         setGeminiResult(ai);
 
         const mappedCondition = mapConditionLevel(ai.conditionLevel);
@@ -1370,16 +1353,22 @@ export function CoverPhotoRecognizer({
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
+                    const check = validateISBN(query);
+                    if (check.valid && check.isbn13) {
+                      onIsbnFound(check.isbn13, photo, conditionSuggestion);
+                      return;
+                    }
                     void searchCandidates(query);
                   }}
-                  className="flex gap-2"
+                  className="flex flex-wrap gap-2"
                 >
                   <input
+                    ref={queryInputRef}
                     type="text"
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
-                    placeholder="修正書名關鍵字後重新搜尋"
-                    className="min-w-0 flex-1 rounded-xl border border-[#DCECEF] bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-[#2B7FA3]"
+                    placeholder="修正書名關鍵字或貼上 ISBN 後搜尋"
+                    className="min-w-[180px] flex-1 rounded-xl border border-[#DCECEF] bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-[#2B7FA3]"
                   />
                   <button
                     type="submit"
@@ -1392,6 +1381,32 @@ export function CoverPhotoRecognizer({
                       <Search className="h-4 w-4" />
                     )}
                     搜尋
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        const text = (await navigator.clipboard.readText()).trim();
+                        if (!text) {
+                          queryInputRef.current?.focus();
+                          return;
+                        }
+                        setQuery(text);
+                        const check = validateISBN(text);
+                        if (check.valid && check.isbn13) {
+                          onIsbnFound(check.isbn13, photo, conditionSuggestion);
+                          return;
+                        }
+                        void searchCandidates(text);
+                      } catch {
+                        queryInputRef.current?.focus();
+                        setSearchMessage("請在上方欄位長按或按 Ctrl+V 貼上智慧鏡頭複製的書名／ISBN，再點搜尋。");
+                      }
+                    }}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-[#DCECEF] bg-[#F7FBFC] px-3 py-2.5 text-xs font-bold text-[#2B7FA3] hover:border-[#2B7FA3]"
+                    title="若使用手機 Google 智慧鏡頭複製了書名或 ISBN，點此一鍵貼上並查詢"
+                  >
+                    貼上智慧鏡頭文字
                   </button>
                 </form>
 
