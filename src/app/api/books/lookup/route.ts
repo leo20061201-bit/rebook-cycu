@@ -381,6 +381,91 @@ async function queryCrossRefByIsbn(isbn13: string): Promise<BookLookupResponse["
   }
 }
 
+async function queryGoogleCustomSearchByIsbn(
+  isbn13: string
+): Promise<BookLookupResponse["book"] | null> {
+  const apiKey =
+    process.env.GOOGLE_CSE_API_KEY?.trim() ||
+    process.env.GOOGLE_BOOKS_API_KEY?.trim();
+  const cx = process.env.GOOGLE_CSE_CX?.trim();
+  if (!apiKey || !cx) return null;
+
+  try {
+    const endpoint = `https://www.googleapis.com/customsearch/v1?key=${encodeURIComponent(
+      apiKey
+    )}&cx=${encodeURIComponent(cx)}&q=${encodeURIComponent(isbn13)}&num=5`;
+    const res = await fetch(endpoint, {
+      next: { revalidate: 3600 },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) return null;
+
+    const data = (await res.json()) as {
+      items?: Array<{
+        title?: string;
+        snippet?: string;
+        pagemap?: {
+          book?: Array<{
+            name?: string;
+            author?: string;
+            publisher?: string;
+            datepublished?: string;
+            image?: string;
+          }>;
+          metatags?: Array<Record<string, string>>;
+          cse_image?: Array<{ src?: string }>;
+        };
+      }>;
+    };
+
+    const items = data.items ?? [];
+    if (items.length === 0) return null;
+
+    for (const item of items) {
+      const bookMeta = item.pagemap?.book?.[0];
+      const meta = item.pagemap?.metatags?.[0] ?? {};
+      const rawTitle =
+        bookMeta?.name ||
+        meta["og:title"] ||
+        item.title ||
+        "";
+      const title = cleanBookstoreTitle(rawTitle)
+        .replace(/\s*[-|｜–]\s*(Amazon|Goodreads|WorldCat|Findbook|讀冊|蝦皮|露天|momo).*$/i, "")
+        .trim();
+      if (!title || title.length < 2) continue;
+
+      const snippet = item.snippet ?? "";
+      const author =
+        bookMeta?.author ||
+        meta["book:author"] ||
+        snippet.match(/(?:作者|Author)[：:\s]+([^\n·|;；,，]{2,40})/i)?.[1]?.trim() ||
+        "";
+      const publisher =
+        bookMeta?.publisher ||
+        meta["book:publisher"] ||
+        snippet.match(/(?:出版社|Publisher)[：:\s]+([^\n·|;；,，]{2,40})/i)?.[1]?.trim() ||
+        "";
+      const yearMatch = (bookMeta?.datepublished || snippet).match(/\b(19\d{2}|20[0-3]\d)\b/);
+      const coverUrl = toHttpsUrl(
+        bookMeta?.image || meta["og:image"] || item.pagemap?.cse_image?.[0]?.src
+      );
+
+      return {
+        title,
+        author: decodeHtmlEntities(author),
+        publisher: decodeHtmlEntities(publisher),
+        edition: "第 1 版",
+        publishYear: yearMatch ? Number(yearMatch[1]) : new Date().getFullYear(),
+        isbn13,
+        coverUrl,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 async function queryGoogleSearchByIsbn(isbn13: string): Promise<BookLookupResponse["book"] | null> {
   const rawKeys = (process.env.GEMINI_API_KEY ?? "")
     .split(/[,\n]+/)
@@ -879,7 +964,27 @@ export async function GET(req: NextRequest) {
     } satisfies BookLookupResponse);
   }
 
-  // 4. 第四順位：透過 Gemini Google Search Grounding 聯網查詢該 ISBN
+  // 4. 第四順位：透過 Google Custom Search API 或 Gemini Google Search Grounding 聯網查詢該 ISBN
+  const cseBook = await queryGoogleCustomSearchByIsbn(targetIsbn13);
+  if (cseBook) {
+    const recommended = matchCoursesByTitle(cseBook.title, allCourses, 5);
+    return NextResponse.json({
+      found: true,
+      source: "google_search",
+      normalizedIsbn13: targetIsbn13,
+      normalizedIsbn10: targetIsbn10,
+      book: {
+        ...cseBook,
+        isbn10: targetIsbn10 ?? undefined,
+      },
+      matchedCourses: recommended.map((c) => ({
+        ...c,
+        usageCount: 0,
+        matchReason: "keyword_match",
+      })),
+    } satisfies BookLookupResponse);
+  }
+
   const searchBook = await queryGoogleSearchByIsbn(targetIsbn13);
   if (searchBook) {
     const recommended = matchCoursesByTitle(searchBook.title, allCourses, 5);
