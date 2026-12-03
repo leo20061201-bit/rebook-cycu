@@ -499,7 +499,7 @@ function SellPageWizard({
 
         if (data.matchedCourses.length > 0) {
           setRecommendedCourses(data.matchedCourses);
-          // 若為圖鑑歷史紀錄，自動預選高熱度課程
+          // 若為圖鑑歷史紀錄，自動預選高熱度課程；否則也依最相近課程預填系所與課程名稱
           const historyCourses = data.matchedCourses.filter(
             (c) => c.matchReason === "catalog_history"
           );
@@ -509,6 +509,14 @@ function SellPageWizard({
             setCourseName(historyCourses[0].courseName);
             if (historyCourses[0].professor) {
               setInstructor(historyCourses[0].professor);
+            }
+          } else if (!prefilledCourseId) {
+            const topCourse = data.matchedCourses[0];
+            setSelectedCourseIds([topCourse.id]);
+            setDepartmentId(topCourse.departmentId);
+            setCourseName(topCourse.courseName);
+            if (topCourse.professor) {
+              setInstructor(topCourse.professor);
             }
           }
         } else {
@@ -986,6 +994,16 @@ function SellPageWizard({
                 <p className="mt-0.5 text-[11px] opacity-80">
                   所有自動帶入的欄位皆可直接點擊微調（避免抓到舊版或英文書名）。
                 </p>
+                {lookupSource === "not_found" && isbn.trim() && (
+                  <a
+                    href={`https://www.google.com/search?q=${encodeURIComponent(isbn.trim())}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="mt-1.5 inline-flex items-center gap-1 rounded-lg bg-amber-900 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-amber-800"
+                  >
+                    在 Google 搜尋 ISBN「{isbn.trim()}」↗
+                  </a>
+                )}
               </div>
             </div>
           )}

@@ -310,6 +310,48 @@ async function queryTaiwanBookstores(isbn13: string): Promise<BookLookupResponse
   return hits.find((h) => Boolean(h.author || h.publisher)) ?? hits[0];
 }
 
+async function queryCrossRefByIsbn(isbn13: string): Promise<BookLookupResponse["book"] | null> {
+  try {
+    const res = await fetch(
+      `https://api.crossref.org/works?filter=isbn:${encodeURIComponent(isbn13)}&rows=1`,
+      {
+        headers: { "User-Agent": "REBOOK-CYCU/1.0 (mailto:support@rebook-cycu.app)" },
+        signal: AbortSignal.timeout(4500),
+      }
+    );
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      message?: {
+        items?: Array<{
+          title?: string[];
+          author?: Array<{ given?: string; family?: string }>;
+          publisher?: string;
+          published?: { "date-parts"?: number[][] };
+        }>;
+      };
+    };
+    const item = json.message?.items?.[0];
+    const title = item?.title?.[0]?.trim();
+    if (!title) return null;
+    const authors = (item?.author ?? [])
+      .map((a) => [a.given, a.family].filter(Boolean).join(" ").trim())
+      .filter(Boolean)
+      .slice(0, 4)
+      .join(" / ");
+    const year = item?.published?.["date-parts"]?.[0]?.[0];
+    return {
+      title,
+      author: authors,
+      publisher: item?.publisher ?? "",
+      edition: "第 1 版",
+      publishYear: year && year > 1950 ? year : new Date().getFullYear(),
+      isbn13,
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function queryGoogleSearchByIsbn(isbn13: string): Promise<BookLookupResponse["book"] | null> {
   const rawKeys = (process.env.GEMINI_API_KEY ?? "")
     .split(/[,\n]+/)
@@ -708,10 +750,11 @@ export async function GET(req: NextRequest) {
     } satisfies BookLookupResponse);
   }
 
-  // 2. 第二順位：並行查詢 Google Books API + Open Library API
-  const [googleBook, openLibraryBook] = await Promise.all([
+  // 2. 第二順位：並行查詢 Google Books API + Open Library API + CrossRef API
+  const [googleBook, openLibraryBook, crossRefBook] = await Promise.all([
     queryGoogleBooks(targetIsbn13, targetIsbn10),
     queryOpenLibrary(targetIsbn13, targetIsbn10),
+    queryCrossRefByIsbn(targetIsbn13),
   ]);
 
   if (googleBook) {
@@ -742,6 +785,25 @@ export async function GET(req: NextRequest) {
       normalizedIsbn10: targetIsbn10,
       book: {
         ...openLibraryBook,
+        isbn10: targetIsbn10 ?? undefined,
+      },
+      matchedCourses: recommended.map((c) => ({
+        ...c,
+        usageCount: 0,
+        matchReason: "keyword_match",
+      })),
+    } satisfies BookLookupResponse);
+  }
+
+  if (crossRefBook) {
+    const recommended = matchCoursesByTitle(crossRefBook.title, allCourses, 5);
+    return NextResponse.json({
+      found: true,
+      source: "open_library",
+      normalizedIsbn13: targetIsbn13,
+      normalizedIsbn10: targetIsbn10,
+      book: {
+        ...crossRefBook,
         isbn10: targetIsbn10 ?? undefined,
       },
       matchedCourses: recommended.map((c) => ({
