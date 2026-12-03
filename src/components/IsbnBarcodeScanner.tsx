@@ -7,9 +7,11 @@ import {
   CheckCircle2,
   Flashlight,
   FlashlightOff,
+  ImagePlus,
   Keyboard,
   Loader2,
   RefreshCw,
+  SwitchCamera,
 } from "lucide-react";
 import { normalizeIsbn } from "@/lib/isbn";
 
@@ -20,6 +22,78 @@ interface IsbnBarcodeScannerProps {
 }
 
 type ScannerState = "starting" | "scanning" | "success" | "error";
+
+interface CameraDeviceInfo {
+  id: string;
+  label: string;
+}
+
+async function fileToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+async function loadImg(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = reject;
+    el.src = src;
+  });
+}
+
+async function buildBarcodeVariants(dataUrl: string): Promise<string[]> {
+  const variants = [dataUrl];
+  try {
+    const img = await loadImg(dataUrl);
+    const regions: Array<{ sy: number; sh: number; contrast: boolean }> = [
+      { sy: 0, sh: 1, contrast: true },
+      { sy: 0.45, sh: 0.55, contrast: true },
+      { sy: 0.2, sh: 0.6, contrast: true },
+      { sy: 0, sh: 0.5, contrast: true },
+    ];
+    for (const r of regions) {
+      const canvas = document.createElement("canvas");
+      const maxW = 1400;
+      const scale = Math.min(1, maxW / img.width);
+      canvas.width = Math.max(1, Math.round(img.width * scale));
+      canvas.height = Math.max(1, Math.round(img.height * r.sh * scale));
+      const ctx = canvas.getContext("2d");
+      if (!ctx) continue;
+      if (r.contrast) {
+        ctx.filter = "grayscale(100%) contrast(170%) brightness(105%)";
+      }
+      ctx.drawImage(
+        img,
+        0,
+        Math.round(img.height * r.sy),
+        img.width,
+        Math.round(img.height * r.sh),
+        0,
+        0,
+        canvas.width,
+        canvas.height
+      );
+      variants.push(canvas.toDataURL("image/jpeg", 0.92));
+    }
+  } catch {
+    // ignore canvas errors
+  }
+  return variants;
+}
+
+function dataUrlToJpegFile(dataUrl: string, name: string): File {
+  const [meta, b64] = dataUrl.split(",");
+  const mime = meta.match(/data:(.*?);/)?.[1] ?? "image/jpeg";
+  const bin = atob(b64);
+  const arr = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+  return new File([arr], name, { type: mime });
+}
 
 export function IsbnBarcodeScanner({
   onDetected,
@@ -35,8 +109,15 @@ export function IsbnBarcodeScanner({
   const [detectedCode, setDetectedCode] = useState<string>("");
   const [torchSupported, setTorchSupported] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
+  const [cameras, setCameras] = useState<CameraDeviceInfo[]>([]);
+  const [selectedCameraId, setSelectedCameraId] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
   const [scanningPhoto, setScanningPhoto] = useState(false);
+
+  const onDetectedRef = useRef(onDetected);
+  useEffect(() => {
+    onDetectedRef.current = onDetected;
+  }, [onDetected]);
 
   const photoInputRef = useRef<HTMLInputElement>(null);
   const lockedRef = useRef(false);
@@ -86,7 +167,7 @@ export function IsbnBarcodeScanner({
       ) {
         setStatus("error");
         setErrorMessage(
-          "目前為非 HTTPS 連線環境，瀏覽器基於安全限制無法開啟相機。請改用 HTTPS 網址，或直接切換為手動輸入 ISBN。"
+          "目前為非 HTTPS 連線環境，瀏覽器基於安全限制無法開啟相機。請改用「拍照／上傳條碼照」或手動輸入 ISBN。"
         );
         return;
       }
@@ -94,7 +175,7 @@ export function IsbnBarcodeScanner({
       if (!navigator.mediaDevices?.getUserMedia) {
         setStatus("error");
         setErrorMessage(
-          "此瀏覽器不支援相機存取功能，請改用手動輸入 ISBN 或直接填寫書目。"
+          "此瀏覽器不支援即時相機預覽，請使用下方「拍照／上傳條碼照」或手動輸入 ISBN。"
         );
         return;
       }
@@ -112,18 +193,25 @@ export function IsbnBarcodeScanner({
             Html5QrcodeSupportedFormats.UPC_A,
             Html5QrcodeSupportedFormats.CODE_128,
           ],
+          experimentalFeatures: {
+            useBarCodeDetectorIfSupported: true,
+          },
           verbose: false,
         });
         scannerRef.current = scanner as unknown as typeof scannerRef.current;
 
         const scanConfig = {
-          fps: 12,
+          fps: 15,
           qrbox: (viewWidth: number, viewHeight: number) => {
-            const width = Math.min(Math.round(viewWidth * 0.82), 340);
-            const height = Math.min(Math.round(viewHeight * 0.42), 140);
+            const width = Math.min(Math.round(viewWidth * 0.85), 360);
+            const height = Math.min(Math.round(viewHeight * 0.45), 150);
             return { width: Math.max(200, width), height: Math.max(96, height) };
           },
           aspectRatio: 1.5,
+          videoConstraints: {
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+          },
         };
 
         const handleDecode = (decodedText: string) => {
@@ -149,37 +237,40 @@ export function IsbnBarcodeScanner({
             .catch(() => {})
             .finally(() => {
               if (!cancelled) {
-                setTimeout(() => onDetected(norm.isbn13!), 320);
+                setTimeout(() => onDetectedRef.current(norm.isbn13!), 300);
               }
             });
         };
 
-        // 1. 優先強制請求後置鏡頭
-        try {
-          await scanner.start(
-            { facingMode: { exact: "environment" } },
-            scanConfig,
-            handleDecode,
-            () => {}
-          );
-        } catch {
-          // 2. 降級為一般 environment 或預設相機
+        // 啟動指定鏡頭或優先後置鏡頭
+        if (selectedCameraId) {
+          await scanner.start(selectedCameraId, scanConfig, handleDecode, () => {});
+        } else {
           try {
             await scanner.start(
-              { facingMode: "environment" },
+              { facingMode: { exact: "environment" } },
               scanConfig,
               handleDecode,
               () => {}
             );
           } catch {
-            const cameras = await Html5Qrcode.getCameras();
-            if (!cameras.length) {
-              throw new Error("NO_CAMERA");
+            try {
+              await scanner.start(
+                { facingMode: "environment" },
+                scanConfig,
+                handleDecode,
+                () => {}
+              );
+            } catch {
+              const list = await Html5Qrcode.getCameras();
+              if (!list.length) {
+                throw new Error("NO_CAMERA");
+              }
+              const rear =
+                list.find((c) => /back|rear|environment/i.test(c.label)) ??
+                list[list.length - 1];
+              await scanner.start(rear.id, scanConfig, handleDecode, () => {});
             }
-            const rear =
-              cameras.find((c) => /back|rear|environment/i.test(c.label)) ??
-              cameras[cameras.length - 1];
-            await scanner.start(rear.id, scanConfig, handleDecode, () => {});
           }
         }
 
@@ -190,13 +281,42 @@ export function IsbnBarcodeScanner({
 
         setStatus("scanning");
 
-        // 檢查裝置是否支援手電筒 (Torch)
+        // 取得可用鏡頭清單（支援多鏡頭切換）
+        Html5Qrcode.getCameras()
+          .then((list) => {
+            if (!cancelled && list.length > 0) {
+              setCameras(
+                list.map((c, i) => ({
+                  id: c.id,
+                  label: c.label || `鏡頭 ${i + 1}`,
+                }))
+              );
+            }
+          })
+          .catch(() => {});
+
+        // 檢查手電筒與連續對焦能力
         try {
           const caps = scanner.getRunningTrackCapabilities?.() as
-            | (MediaTrackCapabilities & { torch?: boolean })
+            | (MediaTrackCapabilities & {
+                torch?: boolean;
+                focusMode?: string[];
+              })
             | undefined;
           if (caps?.torch) {
             setTorchSupported(true);
+          }
+          if (
+            caps?.focusMode?.includes("continuous") &&
+            scanner.applyVideoConstraints
+          ) {
+            void scanner
+              .applyVideoConstraints({
+                advanced: [
+                  { focusMode: "continuous" } as unknown as MediaTrackConstraintSet,
+                ],
+              })
+              .catch(() => {});
           }
         } catch {
           // ignore
@@ -207,15 +327,15 @@ export function IsbnBarcodeScanner({
         setStatus("error");
         if (/Permission|NotAllowed|denied/i.test(msg)) {
           setErrorMessage(
-            "您尚未授權相機權限。請至瀏覽器設定允許相機存取，或直接使用下方「手動輸入 ISBN」功能。"
+            "您尚未授權相機權限。可點下方「拍照／上傳條碼照」直接解析照片，或改用「手動輸入 ISBN」。"
           );
         } else if (msg === "NO_CAMERA" || /NotFound/i.test(msg)) {
           setErrorMessage(
-            "偵測不到可用的相機裝置，請改用「手動輸入 ISBN」查詢或直接手動填寫。"
+            "偵測不到可用的即時相機裝置，可直接「拍照／上傳條碼照」或改用「手動輸入 ISBN」。"
           );
         } else {
           setErrorMessage(
-            "無法啟動相機掃描條碼，建議改用「手動輸入 ISBN」或「直接手動填寫」。"
+            "無法啟動即時相機預覽，建議改用「拍照／上傳條碼照」或「手動輸入 ISBN」。"
           );
         }
       }
@@ -234,7 +354,7 @@ export function IsbnBarcodeScanner({
           .catch(() => {});
       }
     };
-  }, [containerId, onDetected, retryKey]);
+  }, [containerId, retryKey, selectedCameraId]);
 
   const toggleTorch = async () => {
     const s = scannerRef.current;
@@ -242,12 +362,19 @@ export function IsbnBarcodeScanner({
     try {
       const next = !torchOn;
       await s.applyVideoConstraints({
-        advanced: [{ torch: next } as MediaTrackConstraintSet],
+        advanced: [{ torch: next } as unknown as MediaTrackConstraintSet],
       });
       setTorchOn(next);
     } catch {
       setTorchSupported(false);
     }
+  };
+
+  const handleSwitchCamera = () => {
+    if (cameras.length < 2) return;
+    const currentIdx = cameras.findIndex((c) => c.id === selectedCameraId);
+    const nextIdx = currentIdx < 0 ? 0 : (currentIdx + 1) % cameras.length;
+    setSelectedCameraId(cameras[nextIdx].id);
   };
 
   const handleBarcodePhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -256,9 +383,60 @@ export function IsbnBarcodeScanner({
     if (!file) return;
 
     setScanningPhoto(true);
-    let reader: { scanFile: (f: File, showImage?: boolean) => Promise<string>; clear: () => void } | null = null;
+    setErrorMessage("");
+
+    let reader: {
+      scanFile: (f: File, showImage?: boolean) => Promise<string>;
+      clear: () => void;
+    } | null = null;
+
     try {
-      const { Html5Qrcode, Html5QrcodeSupportedFormats } = await import("html5-qrcode");
+      const dataUrl = await fileToDataUrl(file);
+      const variants = await buildBarcodeVariants(dataUrl);
+
+      // 1. 優先嘗試原生 BarcodeDetector（速度快、抗斜拍能力強）
+      if (typeof window !== "undefined" && "BarcodeDetector" in window) {
+        try {
+          const DetectorCtor = (
+            window as unknown as {
+              BarcodeDetector: new (opts: { formats: string[] }) => {
+                detect: (src: HTMLImageElement) => Promise<Array<{ rawValue?: string }>>;
+              };
+            }
+          ).BarcodeDetector;
+          const detector = new DetectorCtor({
+            formats: ["ean_13", "ean_8", "upc_a", "code_128"],
+          });
+          for (const variant of variants) {
+            const img = await loadImg(variant);
+            const hits = await detector.detect(img);
+            for (const h of hits) {
+              if (!h.rawValue) continue;
+              const norm = normalizeIsbn(h.rawValue);
+              if (norm.valid && norm.isbn13) {
+                setDetectedCode(norm.isbn13);
+                setStatus("success");
+                if ("vibrate" in navigator) {
+                  try {
+                    navigator.vibrate(120);
+                  } catch {
+                    // ignore
+                  }
+                }
+                setTimeout(() => onDetectedRef.current(norm.isbn13!), 280);
+                return;
+              }
+            }
+          }
+        } catch {
+          // fallback to html5-qrcode
+        }
+      }
+
+      // 2. 多區域 + 高對比灰階嘗試 html5-qrcode scanFile
+      const { Html5Qrcode, Html5QrcodeSupportedFormats } = await import(
+        "html5-qrcode"
+      );
       reader = new Html5Qrcode(photoHostId, {
         formatsToSupport: [
           Html5QrcodeSupportedFormats.EAN_13,
@@ -268,26 +446,39 @@ export function IsbnBarcodeScanner({
         ],
         verbose: false,
       });
-      const decoded = await reader.scanFile(file, false);
-      const norm = normalizeIsbn(decoded);
-      if (norm.valid && norm.isbn13) {
-        setDetectedCode(norm.isbn13);
-        setStatus("success");
-        if (typeof navigator !== "undefined" && "vibrate" in navigator) {
-          try {
-            navigator.vibrate(120);
-          } catch {
-            // ignore
+
+      for (const variant of variants) {
+        try {
+          const f = dataUrlToJpegFile(variant, "barcode.jpg");
+          const decoded = await reader.scanFile(f, false);
+          const norm = normalizeIsbn(decoded);
+          if (norm.valid && norm.isbn13) {
+            setDetectedCode(norm.isbn13);
+            setStatus("success");
+            if ("vibrate" in navigator) {
+              try {
+                navigator.vibrate(120);
+              } catch {
+                // ignore
+              }
+            }
+            setTimeout(() => onDetectedRef.current(norm.isbn13!), 280);
+            return;
           }
+        } catch {
+          // try next crop/contrast variant
         }
-        setTimeout(() => onDetected(norm.isbn13!), 300);
-      } else {
-        setStatus("error");
-        setErrorMessage("照片中的條碼不是有效的 ISBN，請重新對焦拍攝書背條碼或改用手動輸入。");
       }
+
+      setStatus("error");
+      setErrorMessage(
+        "未能從照片中辨識出有效 ISBN 條碼，請靠近書背條碼保持清晰對焦再拍一次，或改用手動輸入。"
+      );
     } catch {
       setStatus("error");
-      setErrorMessage("未能從照片中辨識出條碼，請靠近條碼保持清晰再拍一次，或改用手動輸入。");
+      setErrorMessage(
+        "無法解析此條碼照片，請重新拍攝清晰的書背條碼或改用手動輸入。"
+      );
     } finally {
       setScanningPhoto(false);
       try {
@@ -305,7 +496,6 @@ export function IsbnBarcodeScanner({
         ref={photoInputRef}
         type="file"
         accept="image/*"
-        capture="environment"
         className="hidden"
         onChange={(e) => void handleBarcodePhoto(e)}
       />
@@ -332,7 +522,17 @@ export function IsbnBarcodeScanner({
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-slate-950/90 p-4 text-center">
             <Loader2 className="h-7 w-7 animate-spin text-[#7ABDE8]" />
             <p className="text-xs font-semibold text-slate-200">
-              正在啟動後置鏡頭...
+              正在啟動鏡頭...
+            </p>
+          </div>
+        )}
+
+        {/* 解析照片中遮罩 */}
+        {scanningPhoto && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-slate-950/85 p-4 text-center">
+            <Loader2 className="h-7 w-7 animate-spin text-[#f2c14e]" />
+            <p className="text-xs font-semibold text-white">
+              正在多區域增強掃描條碼照片...
             </p>
           </div>
         )}
@@ -347,7 +547,7 @@ export function IsbnBarcodeScanner({
         )}
 
         {/* 錯誤／權限不足降級畫面 */}
-        {status === "error" && (
+        {status === "error" && !scanningPhoto && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-slate-900 p-5 text-center">
             <AlertTriangle className="h-8 w-8 text-amber-400" />
             <p className="max-w-sm text-xs leading-relaxed text-slate-200">
@@ -360,8 +560,8 @@ export function IsbnBarcodeScanner({
                 onClick={() => photoInputRef.current?.click()}
                 className="inline-flex items-center gap-1 rounded-xl bg-[#2B7FA3] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#1e5bb8] disabled:opacity-60"
               >
-                <Camera className="h-3.5 w-3.5" />
-                {scanningPhoto ? "解析條碼中..." : "拍照掃描條碼（支援 HTTP）"}
+                <ImagePlus className="h-3.5 w-3.5" />
+                拍照／上傳條碼照
               </button>
               <button
                 type="button"
@@ -383,35 +583,58 @@ export function IsbnBarcodeScanner({
           </div>
         )}
 
-        {/* 右上角手電筒控制 */}
-        {status === "scanning" && torchSupported && (
-          <button
-            type="button"
-            onClick={toggleTorch}
-            className="absolute right-3 top-3 inline-flex items-center gap-1 rounded-full bg-slate-900/80 px-3 py-1.5 text-xs font-bold text-white backdrop-blur-xs hover:bg-slate-800"
-          >
-            {torchOn ? (
-              <>
-                <FlashlightOff className="h-3.5 w-3.5 text-amber-300" />
-                關閉補光燈
-              </>
-            ) : (
-              <>
-                <Flashlight className="h-3.5 w-3.5 text-amber-300" />
-                開啟補光燈
-              </>
+        {/* 右上角控制列（切換鏡頭 + 補光燈） */}
+        {status === "scanning" && (
+          <div className="absolute right-3 top-3 flex items-center gap-2">
+            {cameras.length > 1 && (
+              <button
+                type="button"
+                onClick={handleSwitchCamera}
+                className="inline-flex items-center gap-1 rounded-full bg-slate-900/80 px-3 py-1.5 text-xs font-bold text-white backdrop-blur-xs hover:bg-slate-800"
+              >
+                <SwitchCamera className="h-3.5 w-3.5 text-sky-300" />
+                切換鏡頭
+              </button>
             )}
-          </button>
+            {torchSupported && (
+              <button
+                type="button"
+                onClick={toggleTorch}
+                className="inline-flex items-center gap-1 rounded-full bg-slate-900/80 px-3 py-1.5 text-xs font-bold text-white backdrop-blur-xs hover:bg-slate-800"
+              >
+                {torchOn ? (
+                  <>
+                    <FlashlightOff className="h-3.5 w-3.5 text-amber-300" />
+                    關閉補光燈
+                  </>
+                ) : (
+                  <>
+                    <Flashlight className="h-3.5 w-3.5 text-amber-300" />
+                    開啟補光燈
+                  </>
+                )}
+              </button>
+            )}
+          </div>
         )}
       </div>
 
-      {/* 底部快速切換列 */}
+      {/* 底部快速切換列（隨時可用拍照／上傳條碼照，解決電腦無自動對焦或反光問題） */}
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <span className="inline-flex items-center gap-1 text-slate-500">
           <Camera className="h-3.5 w-3.5" />
           支援 EAN-13 / ISBN-13 / ISBN-10 書背條碼
         </span>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            disabled={scanningPhoto}
+            onClick={() => photoInputRef.current?.click()}
+            className="inline-flex items-center gap-1 rounded-lg bg-[#E8F5F8] px-2.5 py-1 font-bold text-[#2B7FA3] hover:bg-[#d7edf2] disabled:opacity-60"
+          >
+            <ImagePlus className="h-3.5 w-3.5" />
+            {scanningPhoto ? "解析條碼中..." : "拍照／上傳條碼照"}
+          </button>
           <button
             type="button"
             onClick={onFallbackToManual}
