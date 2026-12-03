@@ -152,6 +152,67 @@ function cleanBookstoreTitle(raw: string): string {
     .trim();
 }
 
+function parseTenlongProductHtml(
+  html: string,
+  isbn13: string
+): BookLookupResponse["book"] | null {
+  const ldMatches = html.matchAll(
+    /<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi
+  );
+  for (const m of ldMatches) {
+    try {
+      const parsed = JSON.parse(m[1]) as {
+        "@type"?: string;
+        name?: string;
+        author?: string | { name?: string } | Array<{ name?: string }>;
+        publisher?: string | { name?: string };
+        datePublished?: string;
+        image?: string;
+      };
+      if (parsed["@type"] === "Book" && parsed.name) {
+        const author =
+          typeof parsed.author === "string"
+            ? parsed.author
+            : Array.isArray(parsed.author)
+              ? parsed.author.map((a) => a.name).filter(Boolean).join(" / ")
+              : parsed.author?.name ?? "";
+        const publisher =
+          typeof parsed.publisher === "string"
+            ? parsed.publisher
+            : parsed.publisher?.name ?? "";
+        return {
+          title: cleanBookstoreTitle(parsed.name),
+          author: decodeHtmlEntities(author),
+          publisher: decodeHtmlEntities(publisher),
+          edition: "第 1 版",
+          publishYear: parseYear(parsed.datePublished),
+          isbn13,
+          coverUrl: toHttpsUrl(parsed.image),
+        };
+      }
+    } catch {
+      // ignore malformed ld+json block
+    }
+  }
+  const ogTitle = html.match(
+    /<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i
+  )?.[1];
+  const title = cleanBookstoreTitle(ogTitle ?? "");
+  if (!title || /找不到|404|天瓏網路書店/i.test(title)) return null;
+  const ogImg = html.match(
+    /<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i
+  )?.[1];
+  return {
+    title,
+    author: "",
+    publisher: "",
+    edition: "第 1 版",
+    publishYear: new Date().getFullYear(),
+    isbn13,
+    coverUrl: toHttpsUrl(ogImg),
+  };
+}
+
 async function queryTaiwanBookstores(isbn13: string): Promise<BookLookupResponse["book"] | null> {
   const candidates: Array<() => Promise<BookLookupResponse["book"] | null>> = [
     // 1. 天瓏網路書店商品直達頁（含完整 JSON-LD 書目資料，無 Cloudflare 阻擋）
@@ -159,64 +220,25 @@ async function queryTaiwanBookstores(isbn13: string): Promise<BookLookupResponse
       const url = `https://www.tenlong.com.tw/products/${encodeURIComponent(isbn13)}`;
       const res = await fetch(url, { headers: TW_BROWSER_HEADERS, signal: AbortSignal.timeout(4500) });
       if (!res.ok) return null;
-      const html = await res.text();
-      const ldMatches = html.matchAll(/<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi);
-      for (const m of ldMatches) {
-        try {
-          const parsed = JSON.parse(m[1]) as {
-            "@type"?: string;
-            name?: string;
-            author?: string | { name?: string } | Array<{ name?: string }>;
-            publisher?: string | { name?: string };
-            datePublished?: string;
-            image?: string;
-          };
-          if (parsed["@type"] === "Book" && parsed.name) {
-            const author =
-              typeof parsed.author === "string"
-                ? parsed.author
-                : Array.isArray(parsed.author)
-                  ? parsed.author.map((a) => a.name).filter(Boolean).join(" / ")
-                  : parsed.author?.name ?? "";
-            const publisher =
-              typeof parsed.publisher === "string"
-                ? parsed.publisher
-                : parsed.publisher?.name ?? "";
-            return {
-              title: cleanBookstoreTitle(parsed.name),
-              author: decodeHtmlEntities(author),
-              publisher: decodeHtmlEntities(publisher),
-              edition: "第 1 版",
-              publishYear: parseYear(parsed.datePublished),
-              isbn13,
-              coverUrl: toHttpsUrl(parsed.image),
-            };
-          }
-        } catch {
-          // ignore malformed ld+json block
-        }
-      }
-      const ogTitle = html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i)?.[1];
-      const title = cleanBookstoreTitle(ogTitle ?? "");
-      if (!title || /找不到|404|天瓏網路書店/i.test(title)) return null;
-      const ogImg = html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i)?.[1];
-      return {
-        title,
-        author: "",
-        publisher: "",
-        edition: "第 1 版",
-        publishYear: new Date().getFullYear(),
-        isbn13,
-        coverUrl: toHttpsUrl(ogImg),
-      };
+      return parseTenlongProductHtml(await res.text(), isbn13);
     },
-    // 2. 天瓏網路書店搜尋備援（處理部分 ISBN 與產品 slug 不同的書籍）
+    // 2. 天瓏網路書店搜尋備援（找到商品 slug 後抓商品頁完整 JSON-LD）
     async () => {
       const url = `https://www.tenlong.com.tw/search?keyword=${encodeURIComponent(isbn13)}`;
       const res = await fetch(url, { headers: TW_BROWSER_HEADERS, signal: AbortSignal.timeout(4500) });
       if (!res.ok) return null;
       const html = await res.text();
       const prodMatch = html.match(/href=["'](\/products\/[^"'?]+)[^"']*["'][^>]*>[\s\S]{0,220}?alt=["']([^"']+)["']/i);
+      if (prodMatch?.[1]) {
+        const prodRes = await fetch(`https://www.tenlong.com.tw${prodMatch[1]}`, {
+          headers: TW_BROWSER_HEADERS,
+          signal: AbortSignal.timeout(4000),
+        });
+        if (prodRes.ok) {
+          const parsed = parseTenlongProductHtml(await prodRes.text(), isbn13);
+          if (parsed) return parsed;
+        }
+      }
       const rawAlt = (prodMatch?.[2] ?? "").replace(/-cover$/i, "");
       const title = cleanBookstoreTitle(rawAlt);
       if (!title) return null;
@@ -730,17 +752,32 @@ export async function GET(req: NextRequest) {
     } satisfies BookLookupResponse);
   }
 
-  // 3. 第三順位：台灣書店書目庫（博客來 / 三民 / 敦煌）即時查詢
+  // 3. 第三順位：台灣書店書目庫（天瓏 / 博客來 / 三民）即時查詢，並依書名自動補全缺少之作者／出版社／封面
   const twBook = await queryTaiwanBookstores(targetIsbn13);
   if (twBook) {
-    const recommended = matchCoursesByTitle(twBook.title, allCourses, 5);
+    let enriched = twBook;
+    if (!enriched.author || !enriched.publisher || !enriched.coverUrl) {
+      const byTitle =
+        (await queryGoogleBooksByTitle(enriched.title)) ??
+        (await queryOpenLibraryByTitle(enriched.title));
+      if (byTitle) {
+        enriched = {
+          ...enriched,
+          author: enriched.author || byTitle.author,
+          publisher: enriched.publisher || byTitle.publisher,
+          coverUrl: enriched.coverUrl || byTitle.coverUrl,
+          publishYear: enriched.publishYear || byTitle.publishYear,
+        };
+      }
+    }
+    const recommended = matchCoursesByTitle(enriched.title, allCourses, 5);
     return NextResponse.json({
       found: true,
       source: "tw_bookstore",
       normalizedIsbn13: targetIsbn13,
       normalizedIsbn10: targetIsbn10,
       book: {
-        ...twBook,
+        ...enriched,
         isbn10: targetIsbn10 ?? undefined,
       },
       matchedCourses: recommended.map((c) => ({
