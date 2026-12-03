@@ -95,6 +95,31 @@ function dataUrlToJpegFile(dataUrl: string, name: string): File {
   return new File([arr], name, { type: mime });
 }
 
+/**
+ * 安全停止並清除掃描器。
+ * html5-qrcode 的 stop() 在掃描器已停止時會「同步」throw，
+ * 若在 React effect cleanup 中未捕捉會導致整頁崩潰（This page couldn't load）。
+ */
+async function safeStopScanner(
+  s: { stop: () => Promise<void>; clear: () => void; getState?: () => number } | null
+): Promise<void> {
+  if (!s) return;
+  try {
+    // Html5QrcodeScannerState: 2 = SCANNING, 3 = PAUSED
+    const state = s.getState?.();
+    if (state === undefined || state === 2 || state === 3) {
+      await s.stop();
+    }
+  } catch {
+    // 已停止或尚未啟動，忽略
+  }
+  try {
+    s.clear();
+  } catch {
+    // ignore
+  }
+}
+
 export function IsbnBarcodeScanner({
   onDetected,
   onFallbackToManual,
@@ -124,6 +149,7 @@ export function IsbnBarcodeScanner({
   const scannerRef = useRef<{
     stop: () => Promise<void>;
     clear: () => void;
+    getState?: () => number;
     getRunningTrackCapabilities?: () => MediaTrackCapabilities;
     applyVideoConstraints?: (constraints: MediaTrackConstraints) => Promise<void>;
   } | null>(null);
@@ -186,13 +212,9 @@ export function IsbnBarcodeScanner({
         );
         if (cancelled) return;
 
+        // ISBN 條碼一律為 EAN-13，只解 EAN-13 可大幅減少 ZXing 每幀運算量（iPhone 無原生 BarcodeDetector 時差異最明顯）
         const scanner = new Html5Qrcode(containerId, {
-          formatsToSupport: [
-            Html5QrcodeSupportedFormats.EAN_13,
-            Html5QrcodeSupportedFormats.EAN_8,
-            Html5QrcodeSupportedFormats.UPC_A,
-            Html5QrcodeSupportedFormats.CODE_128,
-          ],
+          formatsToSupport: [Html5QrcodeSupportedFormats.EAN_13],
           experimentalFeatures: {
             useBarCodeDetectorIfSupported: true,
           },
@@ -200,18 +222,17 @@ export function IsbnBarcodeScanner({
         });
         scannerRef.current = scanner as unknown as typeof scannerRef.current;
 
+        // 注意：不可傳 videoConstraints，否則 html5-qrcode 會忽略 facingMode 而可能開到前鏡頭
         const scanConfig = {
-          fps: 15,
+          fps: 20,
+          disableFlip: true, // 書背條碼不會鏡像，省去每幀翻轉重試
           qrbox: (viewWidth: number, viewHeight: number) => {
-            const width = Math.min(Math.round(viewWidth * 0.85), 360);
-            const height = Math.min(Math.round(viewHeight * 0.45), 150);
-            return { width: Math.max(200, width), height: Math.max(96, height) };
+            // 細長掃描框：只解碼中間條碼區域，運算量更小、速度更快
+            const width = Math.min(Math.round(viewWidth * 0.86), 380);
+            const height = Math.min(Math.round(viewHeight * 0.34), 130);
+            return { width: Math.max(200, width), height: Math.max(80, height) };
           },
           aspectRatio: 1.5,
-          videoConstraints: {
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
-          },
         };
 
         const handleDecode = (decodedText: string) => {
@@ -220,7 +241,8 @@ export function IsbnBarcodeScanner({
           if (!norm.valid || !norm.isbn13) return;
 
           lockedRef.current = true;
-          setDetectedCode(norm.isbn13);
+          const isbn13 = norm.isbn13;
+          setDetectedCode(isbn13);
           setStatus("success");
 
           if (typeof navigator !== "undefined" && "vibrate" in navigator) {
@@ -231,15 +253,12 @@ export function IsbnBarcodeScanner({
             }
           }
 
-          void scanner
-            .stop()
-            .then(() => scanner.clear())
-            .catch(() => {})
-            .finally(() => {
-              if (!cancelled) {
-                setTimeout(() => onDetectedRef.current(norm.isbn13!), 300);
-              }
-            });
+          void safeStopScanner(scannerRef.current).finally(() => {
+            scannerRef.current = null; // 已停止，避免 cleanup 再次 stop 造成同步例外
+            if (!cancelled) {
+              setTimeout(() => onDetectedRef.current(isbn13), 250);
+            }
+          });
         };
 
         // 啟動指定鏡頭或優先後置鏡頭
@@ -275,7 +294,7 @@ export function IsbnBarcodeScanner({
         }
 
         if (cancelled) {
-          await scanner.stop().catch(() => {});
+          await safeStopScanner(scanner as unknown as typeof scannerRef.current);
           return;
         }
 
@@ -347,12 +366,8 @@ export function IsbnBarcodeScanner({
       cancelled = true;
       observer?.disconnect();
       const s = scannerRef.current;
-      if (s) {
-        void s
-          .stop()
-          .then(() => s.clear())
-          .catch(() => {});
-      }
+      scannerRef.current = null;
+      void safeStopScanner(s);
     };
   }, [containerId, retryKey, selectedCameraId]);
 
