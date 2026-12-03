@@ -253,7 +253,36 @@ async function queryTaiwanBookstores(isbn13: string): Promise<BookLookupResponse
         coverUrl: toHttpsUrl(imgMatch?.[1]),
       };
     },
-    // 3. 博客來搜尋頁
+    // 3. 敦煌書局新官網（台灣大專原文／英語教材主力，無阻擋）
+    async () => {
+      const url = `https://www.cavesbooks.com.tw/search?q=${encodeURIComponent(isbn13)}`;
+      const res = await fetch(url, { headers: TW_BROWSER_HEADERS, signal: AbortSignal.timeout(5000) });
+      if (!res.ok) return null;
+      const html = await res.text();
+      const gaMatch = html.match(
+        new RegExp(`item_id:\\s*["']${isbn13}["']([\\s\\S]{0,600})`, "i")
+      );
+      const nameMatch =
+        gaMatch?.[1]?.match(/item_name:\s*["']([^"']+)["']/i) ??
+        html.match(/class=["']h-fix-2-a["'][^>]*>([\s\S]*?)<\/a>/i);
+      const title = cleanBookstoreTitle(nameMatch?.[1] ?? "");
+      if (!title) return null;
+      const brandMatch =
+        gaMatch?.[1]?.match(/item_brand:\s*["']([^"']+)["']/i) ??
+        html.match(/出版社[：:]\s*([^<\n]+)/i);
+      const authorMatch = html.match(/作者[：:]\s*([^<\n]+)/i);
+      const imgMatch = html.match(/src=["'](https?:\/\/[^"']*cavesbooks[^"']*\.(?:jpg|jpeg|png|webp)[^"']*)["']/i);
+      return {
+        title,
+        author: decodeHtmlEntities(authorMatch?.[1] ?? ""),
+        publisher: decodeHtmlEntities(brandMatch?.[1] ?? ""),
+        edition: "第 1 版",
+        publishYear: new Date().getFullYear(),
+        isbn13,
+        coverUrl: toHttpsUrl(imgMatch?.[1]),
+      };
+    },
+    // 4. 博客來搜尋頁
     async () => {
       const url = `https://search.books.com.tw/search/query/key/${encodeURIComponent(isbn13)}/cat/all`;
       const res = await fetch(url, { headers: TW_BROWSER_HEADERS, signal: AbortSignal.timeout(4000) });

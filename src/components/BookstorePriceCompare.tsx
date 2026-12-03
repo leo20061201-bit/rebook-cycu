@@ -42,7 +42,7 @@ function buildStaticFallbackItems(
       id: "caves",
       name: "敦煌書局",
       subtitle: "大學原文教科書主力",
-      url: `https://www.cavesbooks.com.tw/EC/Books_Prod_Search.aspx?Keyword=${encoded}`,
+      url: `https://www.cavesbooks.com.tw/search?q=${encoded}`,
       refDiscount: 0.85,
     },
     {

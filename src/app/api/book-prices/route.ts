@@ -69,9 +69,10 @@ const STORE_CONFIGS: StoreConfig[] = [
     name: "敦煌書局",
     subtitle: "大學原文教科書主力",
     buildSearchUrl: (q) =>
-      `https://www.cavesbooks.com.tw/EC/Books_Prod_Search.aspx?Keyword=${encodeURIComponent(q)}`,
+      `https://www.cavesbooks.com.tw/search?q=${encodeURIComponent(q)}`,
     parseHtml: (html, searchUrl) => {
       const price = extractFirstValidPrice(html, [
+        /price:\s*([\d,]{2,5})/i,
         /優惠價[^0-9]{0,20}([\d,]{2,5})/,
         /售價[^0-9]{0,20}([\d,]{2,5})/,
         /NT\$\s*([\d,]{2,5})/i,
@@ -80,7 +81,7 @@ const STORE_CONFIGS: StoreConfig[] = [
         /定價[^0-9]{0,20}([\d,]{2,5})/,
       ]);
       const prodMatch = html.match(
-        /href=["'](\/EC\/Books_Prod_ERP\.aspx\?[^"']+)["']/i
+        /href=["'](\/zh\/Shop\/[^"']+\/Goods\/[^"']+)["']/i
       );
       return {
         price,
