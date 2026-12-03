@@ -328,7 +328,7 @@ export default function HomePage() {
                           color: "var(--primary)",
                         }}
                       >
-                        <span>{dept.shortName}</span>
+                        <span>{dept.name}</span>
                         <span
                           className="inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-bold text-white"
                           style={{ background: "var(--primary)" }}
@@ -365,7 +365,7 @@ export default function HomePage() {
                       className="inline-flex items-center gap-1.5 rounded-2xl px-3 py-1.5 text-xs font-semibold transition"
                       style={{ background: "var(--primary-light)", color: "var(--primary)" }}
                     >
-                      <span>{dept.name.replace("學位學程", "")}</span>
+                      <span>{dept.name}</span>
                       <span
                         className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1 text-[10px] font-bold text-white"
                         style={{ background: "var(--primary)" }}

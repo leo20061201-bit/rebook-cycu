@@ -203,7 +203,7 @@ function GoodListCard({
         style={{ background: good.photos[0]?.bg ?? "var(--primary-light)" }}
       >
         <div
-          className="h-full w-full max-h-[130px] max-w-[130px] transition-transform duration-200 group-hover:scale-105"
+          className="flex h-full w-full max-h-[130px] max-w-[130px] items-center justify-center [&_svg]:h-full [&_svg]:w-full transition-transform duration-200 group-hover:scale-105"
           dangerouslySetInnerHTML={{ __html: catSvg }}
         />
         {isSold && (
@@ -605,7 +605,7 @@ export default function GoodsPage() {
                       }}
                     >
                       <div
-                        className="mx-auto mb-3 h-24 w-24 rounded-full p-2"
+                        className="mx-auto mb-3 flex h-24 w-24 items-center justify-center rounded-full p-3 [&_svg]:h-full [&_svg]:w-full"
                         style={{ background: "var(--primary-light)" }}
                         dangerouslySetInnerHTML={{ __html: activeCategory.svg }}
                       />
@@ -702,7 +702,7 @@ export default function GoodsPage() {
                         }}
                       >
                         <div
-                          className="h-4/5 w-4/5 transition-transform duration-200"
+                          className="flex h-4/5 w-4/5 items-center justify-center [&_svg]:h-full [&_svg]:w-full transition-transform duration-200"
                           style={{
                             transform: `scale(${currentPhoto.sc}) rotate(${currentPhoto.rot}deg)`,
                           }}
@@ -777,7 +777,7 @@ export default function GoodsPage() {
                                 }}
                               >
                                 <div
-                                  className="h-full w-full"
+                                  className="flex h-full w-full items-center justify-center [&_svg]:h-full [&_svg]:w-full"
                                   style={{
                                     transform: `scale(${ph.sc}) rotate(${ph.rot}deg)`,
                                   }}
