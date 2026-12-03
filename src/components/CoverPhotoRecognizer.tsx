@@ -40,6 +40,9 @@ export interface GeminiCoverAnalysis {
   authors: string[];
   publisher: string;
   isbn: string | null;
+  language?: string | null;
+  confidence?: "high" | "medium" | "low";
+  missingReason?: string | null;
   searchKeywords: string;
   conditionLevel: "全新" | "九成新" | "八成新" | "七成新以下";
   conditionNote: string;
@@ -201,25 +204,36 @@ async function compressForGeminiBase64(dataUrl: string): Promise<string> {
 }
 
 /**
- * 直接呼叫 Gemini Vision API（優先 gemini-2.5-flash，若新 Key 遇到 404/503 則自動備援新版模型）
+ * 直接呼叫 Gemini Vision API（優先 gemini-2.5-flash + Google Search Grounding，防腦補 + 聯網核對 ISBN-13）
  */
 async function callDirectGeminiVision(
   pureBase64: string,
   apiKey: string,
   condBase64?: string
 ): Promise<{ ok: true; data: GeminiCoverAnalysis } | { ok: false; error: string }> {
-  const prompt = [
-    "請仔細辨識這張書籍照片（封面、封底或書況實拍），並嚴格只回傳以下 JSON 結構（不要 markdown code block）：",
+  const systemPrompt = [
+    "你是一個精準的台灣大專院校教科書書目辨識助手。你的任務是分析使用者上傳的書籍封面照片，並透過 Google 搜尋核對真實的出版資訊。",
+    "",
+    "【執行規則】",
+    "1. 視覺提取：先辨識封面上的主書名、副標題、作者、譯者、版次（如 10th Edition 或 第五版）及出版社。",
+    "2. 聯網核對：務必使用 Google 搜尋查詢該書名與作者，核對台灣常見流通版本（包含原文書國際版 International Edition 或中譯本）的完整書名與 13 碼 ISBN。",
+    "3. 嚴格防腦補：若封面反光、模糊或未標示版次，且搜尋結果無法唯一確定版本，請將該欄位填為 null，絕對禁止自行猜測版次或編造 ISBN。",
+    "4. 輸出格式：僅輸出合法的 JSON 格式，不要包含任何 Markdown 標記或額外說明文字。",
+    "",
+    "【JSON 輸出格式】",
     "{",
     '  "series": "教材系列名稱（例如 Skillful、Q: Skills for Success，若無則為 null）",',
-    '  "title": "完整書名（包含主標題與副標題，例如 Skillful 3 Reading and Writing）",',
+    '  "title": "完整主書名（若有副標題請用冒號連接）",',
     '  "levelOrVolume": "冊次或級數（例如 3、Level 3，若無則為 null）",',
     '  "skillFocus": "技能方向（例如 Reading and Writing、Listening & Speaking，若無則為 null）",',
-    '  "edition": "版次（例如 Third Edition，若無則為 null）",',
-    '  "authors": ["作者名稱"],',
-    '  "publisher": "出版社名稱",',
-    '  "isbn": "若封面上有印 ISBN 則填入，否則為 null",',
-    '  "searchKeywords": "最適合拿去搜尋 Google Books API 的精簡英文或中文書名關鍵字",',
+    '  "authors": ["作者1", "作者2"],',
+    '  "edition": "版次（例如：10th Edition / 第三版，若無或無法確定填 null）",',
+    '  "publisher": "出版社名稱（無法確定填 null）",',
+    '  "isbn_13": "13碼純數字ISBN（核對後填入，若無法確定填 null）",',
+    '  "language": "繁體中文 / 英文 / 其他",',
+    '  "confidence": "high / medium / low",',
+    '  "missing_reason": "若 confidence 不是 high，簡短說明原因（例如：封面未標示版次、反光遮擋書名），否則填 null",',
+    '  "searchKeywords": "最適合拿去搜尋書目與書店的精簡英文或中文書名關鍵字",',
     '  "conditionLevel": "根據封面磨損、折痕、髒污評估書況（回傳：全新 / 九成新 / 八成新 / 七成新以下）",',
     '  "conditionNote": "簡短描述封面外觀狀況（15字內）"',
     "}",
@@ -227,10 +241,13 @@ async function callDirectGeminiVision(
 
   const parts: Array<
     { text: string } | { inlineData: { mimeType: string; data: string } }
-  > = [{ text: prompt }, { inlineData: { mimeType: "image/jpeg", data: pureBase64 } }];
+  > = [{ inlineData: { mimeType: "image/jpeg", data: pureBase64 } }];
   if (condBase64) {
     parts.push({ inlineData: { mimeType: "image/jpeg", data: condBase64 } });
   }
+  parts.push({
+    text: "請辨識這本書的封面，並透過 Google 搜尋核對正確的書名、版次與 ISBN-13。",
+  });
 
   const models = [
     "gemini-2.5-flash",
@@ -242,21 +259,41 @@ async function callDirectGeminiVision(
   let lastError = "Gemini API 連線失敗";
   for (const model of models) {
     try {
-      const res = await fetch(
+      let res = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemPrompt }] },
             contents: [{ parts }],
+            tools: [{ googleSearch: {} }],
             generationConfig: {
               temperature: 0.1,
-              responseMimeType: "application/json",
             },
           }),
-          signal: AbortSignal.timeout(18000),
+          signal: AbortSignal.timeout(20000),
         }
       );
+
+      if (res.status === 400) {
+        res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: systemPrompt }] },
+              contents: [{ parts }],
+              generationConfig: {
+                temperature: 0.1,
+                responseMimeType: "application/json",
+              },
+            }),
+            signal: AbortSignal.timeout(18000),
+          }
+        );
+      }
 
       if (!res.ok) {
         let detail = "";
@@ -285,14 +322,28 @@ async function callDirectGeminiVision(
       const json = (await res.json()) as {
         candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
       };
-      const rawText = json.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
+      const rawText = (json.candidates?.[0]?.content?.parts ?? [])
+        .map((p) => p.text ?? "")
+        .join("\n")
+        .replace(/```json|```/gi, "")
+        .trim();
       const match = rawText.match(/\{[\s\S]*\}/);
       if (!match) {
         lastError = "Gemini 回傳格式非預期 JSON";
         continue;
       }
 
-      const parsed = JSON.parse(match[0]) as Partial<GeminiCoverAnalysis>;
+      const parsed = JSON.parse(match[0]) as Partial<GeminiCoverAnalysis> & {
+        isbn_13?: string | null;
+        missing_reason?: string | null;
+      };
+      const rawIsbn = parsed.isbn_13 || parsed.isbn || null;
+      const confVal =
+        parsed.confidence === "high" ||
+        parsed.confidence === "medium" ||
+        parsed.confidence === "low"
+          ? parsed.confidence
+          : undefined;
       return {
         ok: true,
         data: {
@@ -310,8 +361,14 @@ async function callDirectGeminiVision(
           authors: Array.isArray(parsed.authors)
             ? parsed.authors.map((a) => String(a).trim()).filter(Boolean)
             : [],
-          publisher: (parsed.publisher ?? "").trim(),
-          isbn: parsed.isbn && parsed.isbn !== "null" ? String(parsed.isbn).trim() : null,
+          publisher: parsed.publisher && parsed.publisher !== "null" ? String(parsed.publisher).trim() : "",
+          isbn: rawIsbn && rawIsbn !== "null" ? String(rawIsbn).trim() : null,
+          language: parsed.language && parsed.language !== "null" ? String(parsed.language).trim() : null,
+          confidence: confVal,
+          missingReason:
+            parsed.missing_reason && parsed.missing_reason !== "null"
+              ? String(parsed.missing_reason).trim()
+              : null,
           searchKeywords: (parsed.searchKeywords ?? parsed.title ?? "").trim(),
           conditionLevel: (["全新", "九成新", "八成新", "七成新以下"].includes(
             String(parsed.conditionLevel)
@@ -1216,12 +1273,34 @@ export function CoverPhotoRecognizer({
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-1.5 font-extrabold text-teal-900">
                         <Sparkles className="h-4 w-4 text-teal-600" />
-                        ✨ Gemini Vision AI 辨識結果
+                        ✨ Gemini Vision + Google 搜尋核對結果
                       </span>
-                      <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
-                        書況預估：{geminiResult.conditionLevel}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {geminiResult.confidence && (
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                              geminiResult.confidence === "high"
+                                ? "bg-emerald-100 text-emerald-800"
+                                : "bg-amber-100 text-amber-900"
+                            }`}
+                          >
+                            {geminiResult.confidence === "high"
+                              ? "高信心核對"
+                              : geminiResult.confidence === "medium"
+                                ? "中信心・請核對"
+                                : "低信心・請手動確認"}
+                          </span>
+                        )}
+                        <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                          書況預估：{geminiResult.conditionLevel}
+                        </span>
+                      </div>
                     </div>
+                    {geminiResult.missingReason && (
+                      <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-900">
+                        ⚠️ 辨識提醒：{geminiResult.missingReason}（未確認之欄位已留空防腦補）
+                      </div>
+                    )}
                     <dl className="grid gap-1.5 rounded-xl bg-white/80 p-2.5 sm:grid-cols-2">
                       <div className="sm:col-span-2">
                         <dt className="text-[10px] text-slate-400">辨識書名</dt>
