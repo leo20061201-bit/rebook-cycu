@@ -412,6 +412,7 @@ export function CoverPhotoRecognizer({
   const [conditionSuggestion, setConditionSuggestion] = useState<AiConditionSuggestion | undefined>(undefined);
   const [geminiKey, setGeminiKey] = useState<string>("");
   const [geminiKeyDraft, setGeminiKeyDraft] = useState<string>("");
+  const [serverGeminiEnabled, setServerGeminiEnabled] = useState(false);
   const [showKeyBox, setShowKeyBox] = useState(false);
   const [statusText, setStatusText] = useState("");
   const [progress, setProgress] = useState(0);
@@ -439,6 +440,16 @@ export function CoverPhotoRecognizer({
       } catch {
         // ignore storage errors
       }
+      fetch("/api/books/recognize")
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data: { serverGeminiEnabled?: boolean } | null) => {
+          if (data?.serverGeminiEnabled) {
+            setServerGeminiEnabled(true);
+          }
+        })
+        .catch(() => {
+          // ignore
+        });
     }, 0);
     return () => clearTimeout(timer);
   }, []);
@@ -635,6 +646,9 @@ export function CoverPhotoRecognizer({
       edition: string;
       publishYear?: number;
       isbn13?: string;
+      series?: string;
+      levelOrVolume?: string;
+      skillFocus?: string;
     };
   } | null> => {
     try {
@@ -660,6 +674,9 @@ export function CoverPhotoRecognizer({
           edition: string;
           publishYear?: number;
           isbn13?: string;
+          series?: string;
+          levelOrVolume?: string;
+          skillFocus?: string;
         };
       };
       if (data.geminiError && !data.ocrAvailable) {
@@ -889,23 +906,46 @@ export function CoverPhotoRecognizer({
       setOcrProvider(serverRes.provider);
       setOcrLines(serverRes.lines);
       const st = serverRes.structured;
-      if (st.isbn13) {
-        onIsbnFound(st.isbn13, dataUrl, condSugg);
-        return;
-      }
-      setQuery(st.title);
-      setPhase("results");
-      await searchCandidates(st.title, {
+      const validIsbn = st.isbn13 ? validateISBN(st.isbn13) : null;
+      const cleanIsbn13 =
+        validIsbn?.valid && validIsbn.isbn13 ? validIsbn.isbn13 : undefined;
+      const signals: VisionSignals = {
+        series: st.series || null,
         title: st.title,
-        author: st.author,
-        publisher: st.publisher,
-        edition: st.edition || undefined,
-        publishYear: st.publishYear ?? new Date().getFullYear(),
-        isbn13: st.isbn13,
-        coverUrl: dataUrl,
-        source: "catalog_db",
-        conditionSuggestion: condSugg,
-      });
+        levelOrVolume: st.levelOrVolume || null,
+        skillFocus: st.skillFocus || null,
+        edition: st.edition || null,
+        publisher: st.publisher || null,
+        isbn: cleanIsbn13 ?? null,
+      };
+      const autoQuery =
+        cleanIsbn13 ||
+        [st.series, st.levelOrVolume, st.skillFocus, st.publisher]
+          .filter(Boolean)
+          .join(" ") ||
+        st.title;
+      setQuery(autoQuery);
+      setPhase("results");
+      await searchCandidates(
+        autoQuery,
+        {
+          title: st.title,
+          author: st.author,
+          publisher: st.publisher,
+          edition: st.edition || undefined,
+          series: st.series || undefined,
+          levelOrVolume: st.levelOrVolume || undefined,
+          skillFocus: st.skillFocus || undefined,
+          publishYear: st.publishYear ?? new Date().getFullYear(),
+          isbn13: cleanIsbn13,
+          coverUrl: dataUrl,
+          source:
+            serverRes.provider === "gemini_vision" ? "gemini_ai" : "catalog_db",
+          conditionSuggestion: condSugg,
+          visionSignals: signals,
+        },
+        signals
+      );
       return;
     }
 
@@ -993,13 +1033,22 @@ export function CoverPhotoRecognizer({
             <span className="inline-flex items-center gap-1.5 font-bold text-slate-700">
               <Sparkles className="h-3.5 w-3.5 text-[#2B7FA3]" />
               AI 封面與書況影像辨識（Gemini Vision）
-              {geminiKey && (
+              {geminiKey ? (
                 <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
-                  ✓ 已啟用本機 API Key
+                  ✓ 已啟用本機自訂 API Key
                 </span>
-              )}
+              ) : serverGeminiEnabled ? (
+                <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                  ✓ 已套用共用 AI 金鑰
+                </span>
+              ) : null}
             </span>
-            {!geminiKey && (
+            {!geminiKey && serverGeminiEnabled && (
+              <p className="text-[11px] text-emerald-700">
+                網站已內建共用 Gemini Vision 金鑰，所有使用者皆可直接拍封面辨識（無需自行填寫 Key）。
+              </p>
+            )}
+            {!geminiKey && !serverGeminiEnabled && (
               <p className="text-[11px] text-amber-700">
                 輸入本機 Gemini API Key 可啟用高精準度 AI 封面辨識（未設定將退回離線 OCR）。
               </p>

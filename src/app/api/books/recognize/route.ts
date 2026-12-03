@@ -47,6 +47,12 @@ function parseDataUrl(raw: string): { mimeType: string; data: string } | null {
   return data ? { mimeType, data } : null;
 }
 
+export async function GET() {
+  return NextResponse.json({
+    serverGeminiEnabled: Boolean(process.env.GEMINI_API_KEY?.trim()),
+  });
+}
+
 /**
  * POST /api/books/recognize
  * 依序嘗試：
@@ -112,6 +118,7 @@ export async function POST(req: NextRequest) {
       if (condImg) parts.push({ inlineData: condImg });
 
       const GEMINI_MODELS = [
+        "gemini-2.5-flash",
         "gemini-3.8-flash",
         "gemini-flash-latest",
         "gemini-3-flash-preview",
