@@ -168,8 +168,8 @@ export async function POST(req: NextRequest) {
           if (attempt.status === 401 || attempt.status === 403) {
             break; // 金鑰無效或無權限，無需重試其他模型
           }
-          // 若模型不支援 googleSearch 工具導致 400，改用無 tools 備援一次
-          if (attempt.status === 400) {
+          // 若模型不支援 googleSearch 工具 (400) 或免費額度受 Search Grounding 限制 (429)，改用無 tools 純視覺辨識備援一次
+          if (attempt.status === 400 || attempt.status === 429) {
             const fallbackAttempt = await fetch(
               `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(geminiKey)}`,
               {
@@ -190,6 +190,7 @@ export async function POST(req: NextRequest) {
               res = fallbackAttempt;
               break;
             }
+            geminiErrorMsg = `Gemini (${modelName}) 回傳 ${fallbackAttempt.status}`;
           }
         } catch {
           geminiErrorMsg = `Gemini (${modelName}) 連線逾時`;

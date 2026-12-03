@@ -709,12 +709,16 @@ export function CoverPhotoRecognizer({
     };
   } | null> => {
     try {
+      const compressedMain = `data:image/jpeg;base64,${await compressForGeminiBase64(dataUrl)}`;
+      const compressedCond = condDataUrl
+        ? `data:image/jpeg;base64,${await compressForGeminiBase64(condDataUrl)}`
+        : undefined;
       const res = await fetch("/api/books/recognize", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          imageBase64: dataUrl,
-          conditionImageBase64: condDataUrl || undefined,
+          imageBase64: compressedMain,
+          conditionImageBase64: compressedCond,
           geminiApiKey: geminiKey || undefined,
         }),
       });
