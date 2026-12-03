@@ -618,6 +618,40 @@ async function queryOpenLibraryByTitle(titleQuery: string): Promise<BookLookupRe
   }
 }
 
+async function enrichBookMetadata(
+  primary: NonNullable<BookLookupResponse["book"]>,
+  fallbacks: Array<BookLookupResponse["book"] | null | undefined> = []
+): Promise<NonNullable<BookLookupResponse["book"]>> {
+  let merged = { ...primary };
+  for (const fb of fallbacks) {
+    if (!fb) continue;
+    merged = {
+      ...merged,
+      author: merged.author || fb.author,
+      publisher: merged.publisher || fb.publisher,
+      coverUrl: merged.coverUrl || fb.coverUrl,
+      publishYear: merged.publishYear || fb.publishYear,
+    };
+  }
+  if (!merged.author || !merged.publisher || !merged.coverUrl) {
+    const [gbByTitle, olByTitle] = await Promise.all([
+      queryGoogleBooksByTitle(merged.title),
+      queryOpenLibraryByTitle(merged.title),
+    ]);
+    for (const extra of [gbByTitle, olByTitle]) {
+      if (!extra) continue;
+      merged = {
+        ...merged,
+        author: merged.author || extra.author,
+        publisher: merged.publisher || extra.publisher,
+        coverUrl: merged.coverUrl || extra.coverUrl,
+        publishYear: merged.publishYear || extra.publishYear,
+      };
+    }
+  }
+  return merged;
+}
+
 export async function GET(req: NextRequest) {
   const rawIsbn = (req.nextUrl.searchParams.get("isbn") ?? "").trim();
   const rawTitle = (
@@ -872,14 +906,15 @@ export async function GET(req: NextRequest) {
   ]);
 
   if (googleBook) {
-    const recommended: CourseOption[] = matchCoursesByTitle(googleBook.title, allCourses, 5);
+    const enriched = await enrichBookMetadata(googleBook, [openLibraryBook, crossRefBook]);
+    const recommended: CourseOption[] = matchCoursesByTitle(enriched.title, allCourses, 5);
     return NextResponse.json({
       found: true,
       source: "google_books",
       normalizedIsbn13: targetIsbn13,
       normalizedIsbn10: targetIsbn10,
       book: {
-        ...googleBook,
+        ...enriched,
         isbn10: targetIsbn10 ?? undefined,
       },
       matchedCourses: recommended.map((c) => ({
@@ -891,14 +926,15 @@ export async function GET(req: NextRequest) {
   }
 
   if (openLibraryBook) {
-    const recommended = matchCoursesByTitle(openLibraryBook.title, allCourses, 5);
+    const enriched = await enrichBookMetadata(openLibraryBook, [crossRefBook]);
+    const recommended = matchCoursesByTitle(enriched.title, allCourses, 5);
     return NextResponse.json({
       found: true,
       source: "open_library",
       normalizedIsbn13: targetIsbn13,
       normalizedIsbn10: targetIsbn10,
       book: {
-        ...openLibraryBook,
+        ...enriched,
         isbn10: targetIsbn10 ?? undefined,
       },
       matchedCourses: recommended.map((c) => ({
@@ -910,14 +946,15 @@ export async function GET(req: NextRequest) {
   }
 
   if (crossRefBook) {
-    const recommended = matchCoursesByTitle(crossRefBook.title, allCourses, 5);
+    const enriched = await enrichBookMetadata(crossRefBook);
+    const recommended = matchCoursesByTitle(enriched.title, allCourses, 5);
     return NextResponse.json({
       found: true,
       source: "open_library",
       normalizedIsbn13: targetIsbn13,
       normalizedIsbn10: targetIsbn10,
       book: {
-        ...crossRefBook,
+        ...enriched,
         isbn10: targetIsbn10 ?? undefined,
       },
       matchedCourses: recommended.map((c) => ({
@@ -928,24 +965,10 @@ export async function GET(req: NextRequest) {
     } satisfies BookLookupResponse);
   }
 
-  // 3. 第三順位：台灣書店書目庫（天瓏 / 博客來 / 三民）即時查詢，並依書名自動補全缺少之作者／出版社／封面
+  // 3. 第三順位：台灣書店書目庫（敦煌 / 天瓏 / 博客來 / 三民）即時查詢，並依書名自動補全缺少之作者／出版社／封面
   const twBook = await queryTaiwanBookstores(targetIsbn13);
   if (twBook) {
-    let enriched = twBook;
-    if (!enriched.author || !enriched.publisher || !enriched.coverUrl) {
-      const byTitle =
-        (await queryGoogleBooksByTitle(enriched.title)) ??
-        (await queryOpenLibraryByTitle(enriched.title));
-      if (byTitle) {
-        enriched = {
-          ...enriched,
-          author: enriched.author || byTitle.author,
-          publisher: enriched.publisher || byTitle.publisher,
-          coverUrl: enriched.coverUrl || byTitle.coverUrl,
-          publishYear: enriched.publishYear || byTitle.publishYear,
-        };
-      }
-    }
+    const enriched = await enrichBookMetadata(twBook);
     const recommended = matchCoursesByTitle(enriched.title, allCourses, 5);
     return NextResponse.json({
       found: true,
@@ -967,14 +990,15 @@ export async function GET(req: NextRequest) {
   // 4. 第四順位：透過 Google Custom Search API 或 Gemini Google Search Grounding 聯網查詢該 ISBN
   const cseBook = await queryGoogleCustomSearchByIsbn(targetIsbn13);
   if (cseBook) {
-    const recommended = matchCoursesByTitle(cseBook.title, allCourses, 5);
+    const enriched = await enrichBookMetadata(cseBook);
+    const recommended = matchCoursesByTitle(enriched.title, allCourses, 5);
     return NextResponse.json({
       found: true,
       source: "google_search",
       normalizedIsbn13: targetIsbn13,
       normalizedIsbn10: targetIsbn10,
       book: {
-        ...cseBook,
+        ...enriched,
         isbn10: targetIsbn10 ?? undefined,
       },
       matchedCourses: recommended.map((c) => ({
