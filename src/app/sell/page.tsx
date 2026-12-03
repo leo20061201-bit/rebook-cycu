@@ -520,7 +520,11 @@ function SellPageWizard({
             ? "已命中本站書本圖鑑，並帶出中原常用課程！"
             : data.source === "google_books"
               ? "已透過 Google Books 自動帶入書目，請確認或微調欄位！"
-              : "已透過 Open Library 備援帶入書目，請確認或微調欄位！";
+              : data.source === "open_library"
+                ? "已透過 Open Library 備援帶入書目，請確認或微調欄位！"
+                : data.source === "tw_bookstore"
+                  ? "已透過台灣書店書目庫自動帶入書目，請確認或微調欄位！"
+                  : "已透過 Google 搜尋聯網核對帶入書目，請確認或微調欄位！";
         setLookupMessage(sourceText);
         pushToast(sourceText, "success");
       } else {

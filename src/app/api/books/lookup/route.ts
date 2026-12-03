@@ -35,45 +35,67 @@ function toHttpsUrl(url?: string): string | undefined {
   return url.replace(/^http:\/\//i, "https://");
 }
 
-async function queryGoogleBooks(isbn: string): Promise<BookLookupResponse["book"] | null> {
+async function queryGoogleBooks(
+  isbn13: string,
+  isbn10?: string | null
+): Promise<BookLookupResponse["book"] | null> {
   const apiKey = process.env.GOOGLE_BOOKS_API_KEY;
-  const endpoint = `https://www.googleapis.com/books/v1/volumes?q=isbn:${encodeURIComponent(isbn)}${
-    apiKey ? `&key=${encodeURIComponent(apiKey)}` : ""
-  }`;
+  const queries = [`isbn:${isbn13}`, isbn13];
+  if (isbn10) queries.push(`isbn:${isbn10}`);
 
-  try {
-    const res = await fetch(endpoint, {
-      next: { revalidate: 3600 },
-      signal: AbortSignal.timeout(6000),
-    });
-    if (!res.ok) return null;
-    const data = (await res.json()) as { items?: GoogleBooksVolume[] };
-    const info = data.items?.[0]?.volumeInfo;
-    if (!info?.title) return null;
+  for (const q of queries) {
+    const endpoint = `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&maxResults=3${
+      apiKey ? `&key=${encodeURIComponent(apiKey)}` : ""
+    }`;
 
-    const fullTitle = info.subtitle ? `${info.title}：${info.subtitle}` : info.title;
-    return {
-      title: fullTitle,
-      author: info.authors?.join(" / ") || "",
-      publisher: info.publisher || "",
-      edition: "第 1 版",
-      publishYear: parseYear(info.publishedDate),
-      isbn13: isbn,
-      coverUrl: toHttpsUrl(info.imageLinks?.thumbnail || info.imageLinks?.smallThumbnail),
-    };
-  } catch {
-    return null;
+    try {
+      const res = await fetch(endpoint, {
+        next: { revalidate: 3600 },
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!res.ok) continue;
+      const data = (await res.json()) as { items?: GoogleBooksVolume[] };
+      const items = data.items ?? [];
+      if (items.length === 0) continue;
+
+      const exact = items.find((it) =>
+        it.volumeInfo?.industryIdentifiers?.some((id) => {
+          const clean = (id.identifier ?? "").replace(/[^0-9Xx]/g, "").toUpperCase();
+          return clean === isbn13 || (isbn10 && clean === isbn10);
+        })
+      );
+      const info = (exact ?? items[0])?.volumeInfo;
+      if (!info?.title) continue;
+
+      const fullTitle = info.subtitle ? `${info.title}：${info.subtitle}` : info.title;
+      return {
+        title: fullTitle,
+        author: info.authors?.join(" / ") || "",
+        publisher: info.publisher || "",
+        edition: "第 1 版",
+        publishYear: parseYear(info.publishedDate),
+        isbn13,
+        coverUrl: toHttpsUrl(info.imageLinks?.thumbnail || info.imageLinks?.smallThumbnail),
+      };
+    } catch {
+      continue;
+    }
   }
+  return null;
 }
 
-async function queryOpenLibrary(isbn: string): Promise<BookLookupResponse["book"] | null> {
-  const key = `ISBN:${isbn}`;
-  const endpoint = `https://openlibrary.org/api/books?bibkeys=${encodeURIComponent(key)}&format=json&jscmd=data`;
+async function queryOpenLibrary(
+  isbn13: string,
+  isbn10?: string | null
+): Promise<BookLookupResponse["book"] | null> {
+  const keys = [`ISBN:${isbn13}`];
+  if (isbn10) keys.push(`ISBN:${isbn10}`);
+  const endpoint = `https://openlibrary.org/api/books?bibkeys=${encodeURIComponent(keys.join(","))}&format=json&jscmd=data`;
 
   try {
     const res = await fetch(endpoint, {
       next: { revalidate: 3600 },
-      signal: AbortSignal.timeout(6000),
+      signal: AbortSignal.timeout(5000),
     });
     if (!res.ok) return null;
     const data = (await res.json()) as Record<
@@ -86,7 +108,7 @@ async function queryOpenLibrary(isbn: string): Promise<BookLookupResponse["book"
         cover?: { large?: string; medium?: string; small?: string };
       }
     >;
-    const entry = data[key];
+    const entry = data[`ISBN:${isbn13}`] ?? (isbn10 ? data[`ISBN:${isbn10}`] : undefined);
     if (!entry?.title) return null;
 
     return {
@@ -95,12 +117,174 @@ async function queryOpenLibrary(isbn: string): Promise<BookLookupResponse["book"
       publisher: entry.publishers?.map((p) => p.name).filter(Boolean).join("、") || "",
       edition: "第 1 版",
       publishYear: parseYear(entry.publish_date),
-      isbn13: isbn,
+      isbn13,
       coverUrl: toHttpsUrl(entry.cover?.large || entry.cover?.medium || entry.cover?.small),
     };
   } catch {
     return null;
   }
+}
+
+const TW_BROWSER_HEADERS: Record<string, string> = {
+  "User-Agent":
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+  Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+  "Accept-Language": "zh-TW,zh;q=0.9,en-US;q=0.8,en;q=0.7",
+};
+
+function decodeHtmlEntities(str: string): string {
+  return str
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&nbsp;/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function cleanBookstoreTitle(raw: string): string {
+  return decodeHtmlEntities(raw)
+    .replace(/\s*[-|｜–]\s*(博客來|三民網路書店|敦煌書局|金石堂|誠品線上).*$/i, "")
+    .replace(/<[^>]+>/g, "")
+    .trim();
+}
+
+async function queryTaiwanBookstores(isbn13: string): Promise<BookLookupResponse["book"] | null> {
+  const candidates: Array<() => Promise<BookLookupResponse["book"] | null>> = [
+    // 1. 博客來搜尋頁
+    async () => {
+      const url = `https://search.books.com.tw/search/query/key/${encodeURIComponent(isbn13)}/cat/all`;
+      const res = await fetch(url, { headers: TW_BROWSER_HEADERS, signal: AbortSignal.timeout(4000) });
+      if (!res.ok) return null;
+      const html = await res.text();
+      const titleMatch =
+        html.match(/<a[^>]+href=["']https?:\/\/www\.books\.com\.tw\/products\/[^"']+["'][^>]+title=["']([^"']+)["']/i) ??
+        html.match(/<h4>\s*<a[^>]+>([^<]+)<\/a>\s*<\/h4>/i);
+      const title = cleanBookstoreTitle(titleMatch?.[1] ?? "");
+      if (!title || /查無|搜尋結果/i.test(title)) return null;
+      const authorMatch = html.match(/作者[：:]\s*<a[^>]*>([^<]+)<\/a>/i);
+      const pubMatch = html.match(/出版社[：:]\s*<a[^>]*>([^<]+)<\/a>/i);
+      const imgMatch = html.match(/src=["'](https?:\/\/im[0-9]*\.book\.com\.tw\/image\/[^"']+)["']/i);
+      return {
+        title,
+        author: decodeHtmlEntities(authorMatch?.[1] ?? ""),
+        publisher: decodeHtmlEntities(pubMatch?.[1] ?? ""),
+        edition: "第 1 版",
+        publishYear: new Date().getFullYear(),
+        isbn13,
+        coverUrl: toHttpsUrl(imgMatch?.[1]),
+      };
+    },
+    // 2. 三民網路書店搜尋頁
+    async () => {
+      const url = `https://www.sanmin.com.tw/search/index?ct=ISBN&qu=${encodeURIComponent(isbn13)}`;
+      const res = await fetch(url, { headers: TW_BROWSER_HEADERS, signal: AbortSignal.timeout(4000) });
+      if (!res.ok) return null;
+      const html = await res.text();
+      const titleMatch = html.match(/class=["'][^"']*Title[^"']*["'][^>]*>\s*<a[^>]*>([^<]+)<\/a>/i);
+      const title = cleanBookstoreTitle(titleMatch?.[1] ?? "");
+      if (!title || /查無|搜尋結果/i.test(title)) return null;
+      return {
+        title,
+        author: "",
+        publisher: "",
+        edition: "第 1 版",
+        publishYear: new Date().getFullYear(),
+        isbn13,
+      };
+    },
+    // 3. 敦煌書局（大專原文教材主力）
+    async () => {
+      const url = `https://www.cavesbooks.com.tw/EC/Books_Prod_Search.aspx?Keyword=${encodeURIComponent(isbn13)}`;
+      const res = await fetch(url, { headers: TW_BROWSER_HEADERS, signal: AbortSignal.timeout(4000) });
+      if (!res.ok) return null;
+      const html = await res.text();
+      const titleMatch = html.match(/Books_Prod_ERP\.aspx\?[^"']+["'][^>]*>([^<]{3,120})<\/a>/i);
+      const title = cleanBookstoreTitle(titleMatch?.[1] ?? "");
+      if (!title || /查無|搜尋/i.test(title)) return null;
+      return {
+        title,
+        author: "",
+        publisher: "",
+        edition: "第 1 版",
+        publishYear: new Date().getFullYear(),
+        isbn13,
+      };
+    },
+  ];
+
+  const settled = await Promise.allSettled(candidates.map((fn) => fn()));
+  for (const r of settled) {
+    if (r.status === "fulfilled" && r.value?.title) {
+      return r.value;
+    }
+  }
+  return null;
+}
+
+async function queryGoogleSearchByIsbn(isbn13: string): Promise<BookLookupResponse["book"] | null> {
+  const rawKeys = (process.env.GEMINI_API_KEY ?? "")
+    .split(/[,\n]+/)
+    .map((k) => k.trim())
+    .filter(Boolean);
+  if (rawKeys.length === 0) return null;
+
+  const prompt = [
+    `請使用 Google 搜尋查詢 ISBN-13「${isbn13}」對應的真實書籍出版資訊（包含台灣大專院校原文書或中文教材）。`,
+    "若查無確定書籍，請回傳 {\"found\": false}；若查到請嚴格只回傳 JSON：",
+    '{"found": true, "title": "完整書名", "author": "作者（多人以 / 分隔）", "publisher": "出版社", "edition": "版次（無則第 1 版）", "publishYear": 2024}',
+  ].join("\n");
+
+  for (const key of rawKeys) {
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(key)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+            tools: [{ googleSearch: {} }],
+            generationConfig: { temperature: 0.1 },
+          }),
+          signal: AbortSignal.timeout(7000),
+        }
+      );
+      if (!res.ok) continue;
+      const json = (await res.json()) as {
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      };
+      const text = (json.candidates?.[0]?.content?.parts ?? [])
+        .map((p) => p.text ?? "")
+        .join("\n")
+        .replace(/```json|```/gi, "")
+        .trim();
+      const match = text.match(/\{[\s\S]*\}/);
+      if (!match) continue;
+      const parsed = JSON.parse(match[0]) as {
+        found?: boolean;
+        title?: string;
+        author?: string;
+        publisher?: string;
+        edition?: string;
+        publishYear?: number | string;
+      };
+      if (!parsed.found || !parsed.title?.trim()) continue;
+      return {
+        title: parsed.title.trim(),
+        author: (parsed.author ?? "").trim(),
+        publisher: (parsed.publisher ?? "").trim(),
+        edition: (parsed.edition ?? "第 1 版").trim() || "第 1 版",
+        publishYear: Number(parsed.publishYear) > 1950 ? Number(parsed.publishYear) : new Date().getFullYear(),
+        isbn13,
+      };
+    } catch {
+      continue;
+    }
+  }
+  return null;
 }
 
 async function queryGoogleBooksByTitle(titleQuery: string): Promise<BookLookupResponse["book"] | null> {
@@ -438,8 +622,12 @@ export async function GET(req: NextRequest) {
     } satisfies BookLookupResponse);
   }
 
-  // 2. 第二順位：查詢 Google Books API -> Open Library API 備援
-  const googleBook = await queryGoogleBooks(targetIsbn13);
+  // 2. 第二順位：並行查詢 Google Books API + Open Library API
+  const [googleBook, openLibraryBook] = await Promise.all([
+    queryGoogleBooks(targetIsbn13, targetIsbn10),
+    queryOpenLibrary(targetIsbn13, targetIsbn10),
+  ]);
+
   if (googleBook) {
     const recommended: CourseOption[] = matchCoursesByTitle(googleBook.title, allCourses, 5);
     return NextResponse.json({
@@ -459,7 +647,6 @@ export async function GET(req: NextRequest) {
     } satisfies BookLookupResponse);
   }
 
-  const openLibraryBook = await queryOpenLibrary(targetIsbn13);
   if (openLibraryBook) {
     const recommended = matchCoursesByTitle(openLibraryBook.title, allCourses, 5);
     return NextResponse.json({
@@ -469,6 +656,48 @@ export async function GET(req: NextRequest) {
       normalizedIsbn10: targetIsbn10,
       book: {
         ...openLibraryBook,
+        isbn10: targetIsbn10 ?? undefined,
+      },
+      matchedCourses: recommended.map((c) => ({
+        ...c,
+        usageCount: 0,
+        matchReason: "keyword_match",
+      })),
+    } satisfies BookLookupResponse);
+  }
+
+  // 3. 第三順位：台灣書店書目庫（博客來 / 三民 / 敦煌）即時查詢
+  const twBook = await queryTaiwanBookstores(targetIsbn13);
+  if (twBook) {
+    const recommended = matchCoursesByTitle(twBook.title, allCourses, 5);
+    return NextResponse.json({
+      found: true,
+      source: "tw_bookstore",
+      normalizedIsbn13: targetIsbn13,
+      normalizedIsbn10: targetIsbn10,
+      book: {
+        ...twBook,
+        isbn10: targetIsbn10 ?? undefined,
+      },
+      matchedCourses: recommended.map((c) => ({
+        ...c,
+        usageCount: 0,
+        matchReason: "keyword_match",
+      })),
+    } satisfies BookLookupResponse);
+  }
+
+  // 4. 第四順位：透過 Gemini Google Search Grounding 聯網查詢該 ISBN
+  const searchBook = await queryGoogleSearchByIsbn(targetIsbn13);
+  if (searchBook) {
+    const recommended = matchCoursesByTitle(searchBook.title, allCourses, 5);
+    return NextResponse.json({
+      found: true,
+      source: "google_search",
+      normalizedIsbn13: targetIsbn13,
+      normalizedIsbn10: targetIsbn10,
+      book: {
+        ...searchBook,
         isbn10: targetIsbn10 ?? undefined,
       },
       matchedCourses: recommended.map((c) => ({

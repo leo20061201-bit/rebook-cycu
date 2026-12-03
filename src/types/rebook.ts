@@ -209,7 +209,13 @@ export interface BookCourseLink {
 
 export interface BookLookupResponse {
   found: boolean;
-  source: "catalog_db" | "google_books" | "open_library" | "not_found";
+  source:
+    | "catalog_db"
+    | "google_books"
+    | "open_library"
+    | "tw_bookstore"
+    | "google_search"
+    | "not_found";
   normalizedIsbn13: string | null;
   normalizedIsbn10: string | null;
   existingBookId?: string;
