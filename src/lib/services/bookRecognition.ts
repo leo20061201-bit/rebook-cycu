@@ -28,6 +28,27 @@ export interface IsbnLookupProvider {
 }
 
 export const MOCK_RECOGNITION_PRESETS: Record<string, RecognitionCandidate> = {
+  "9789882431423": {
+    title: "Listen Up: Improving your Listening Skills 3",
+    author: "Pearson ELT",
+    publisher: "Pearson Education Asia",
+    edition: "3rd Edition",
+    publishYear: 2019,
+    isbn: "9789882431423",
+    suggestedCollegeId: "humanities",
+    suggestedDepartmentId: "applied_linguistics",
+    suggestedGrade: "大一",
+    suggestedCourseName: "實用英文",
+    suggestedInstructor: "通識外語教師",
+    newBookPrice: 520,
+    confidence: 0.96,
+    ocrExtractedLines: [
+      "Listen Up: Improving your Listening Skills 3",
+      "Pearson Education Asia",
+      "ISBN 978-988-243-142-3",
+    ],
+    sourceLabel: "大專英語教材書目庫",
+  },
   "9789863479123": {
     title: "資料庫系統理論與實務：SQL 與 NoSQL 應用",
     author: "陳會安",

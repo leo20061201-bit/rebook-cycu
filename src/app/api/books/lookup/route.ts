@@ -9,6 +9,9 @@ import {
 import { getServerSupabase } from "@/lib/supabase/server";
 import { BookLookupResponse, CourseOption } from "@/types/rebook";
 
+// 優先部署於靠近台灣的亞洲節點（東京／新加坡），加快查詢敦煌／天瓏等台灣書店書目
+export const preferredRegion = ["hnd1", "sin1"];
+
 interface GoogleBooksVolume {
   volumeInfo?: {
     title?: string;
@@ -256,7 +259,7 @@ async function queryTaiwanBookstores(isbn13: string): Promise<BookLookupResponse
     // 3. 敦煌書局新官網（台灣大專原文／英語教材主力，無阻擋）
     async () => {
       const url = `https://www.cavesbooks.com.tw/search?q=${encodeURIComponent(isbn13)}`;
-      const res = await fetch(url, { headers: TW_BROWSER_HEADERS, signal: AbortSignal.timeout(5000) });
+      const res = await fetch(url, { headers: TW_BROWSER_HEADERS, signal: AbortSignal.timeout(7000) });
       if (!res.ok) return null;
       const html = await res.text();
       const gaMatch = html.match(
