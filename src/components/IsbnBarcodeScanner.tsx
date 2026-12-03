@@ -146,6 +146,7 @@ export function IsbnBarcodeScanner({
 
   const photoInputRef = useRef<HTMLInputElement>(null);
   const lockedRef = useRef(false);
+  const stopPromiseRef = useRef<Promise<void>>(Promise.resolve());
   const scannerRef = useRef<{
     stop: () => Promise<void>;
     clear: () => void;
@@ -178,6 +179,8 @@ export function IsbnBarcodeScanner({
     }
 
     async function startCamera() {
+      // 等待前一次 cleanup 的 stop() 完全結束，避免相機硬體鎖死或狀態衝突
+      await stopPromiseRef.current.catch(() => {});
       await Promise.resolve();
       if (cancelled) return;
       setStatus("starting");
@@ -212,7 +215,11 @@ export function IsbnBarcodeScanner({
         );
         if (cancelled) return;
 
-        // ISBN 條碼一律為 EAN-13，只解 EAN-13 可大幅減少 ZXing 每幀運算量（iPhone 無原生 BarcodeDetector 時差異最明顯）
+        // 確保容器乾淨，避免殘留前次 <video>
+        const host = document.getElementById(containerId);
+        if (host) host.innerHTML = "";
+
+        // ISBN 條碼一律為 EAN-13，只解 EAN-13 可大幅減少 ZXing 每幀運算量
         const scanner = new Html5Qrcode(containerId, {
           formatsToSupport: [Html5QrcodeSupportedFormats.EAN_13],
           experimentalFeatures: {
@@ -222,15 +229,14 @@ export function IsbnBarcodeScanner({
         });
         scannerRef.current = scanner as unknown as typeof scannerRef.current;
 
-        // 注意：不可傳 videoConstraints，否則 html5-qrcode 會忽略 facingMode 而可能開到前鏡頭
         const scanConfig = {
           fps: 20,
-          disableFlip: true, // 書背條碼不會鏡像，省去每幀翻轉重試
+          disableFlip: true,
           qrbox: (viewWidth: number, viewHeight: number) => {
-            // 細長掃描框：只解碼中間條碼區域，運算量更小、速度更快
-            const width = Math.min(Math.round(viewWidth * 0.86), 380);
-            const height = Math.min(Math.round(viewHeight * 0.34), 130);
-            return { width: Math.max(200, width), height: Math.max(80, height) };
+            // 嚴格限制不超過實際畫面寬高，避免 html5-qrcode 拋出尺寸錯誤
+            const w = Math.max(50, Math.min(viewWidth - 16, Math.round(viewWidth * 0.85), 380));
+            const h = Math.max(50, Math.min(viewHeight - 16, Math.round(viewHeight * 0.36), 130));
+            return { width: w, height: h };
           },
           aspectRatio: 1.5,
         };
@@ -253,89 +259,60 @@ export function IsbnBarcodeScanner({
             }
           }
 
-          void safeStopScanner(scannerRef.current).finally(() => {
-            scannerRef.current = null; // 已停止，避免 cleanup 再次 stop 造成同步例外
+          const stopTask = safeStopScanner(scannerRef.current);
+          stopPromiseRef.current = stopTask;
+          scannerRef.current = null;
+          void stopTask.finally(() => {
             if (!cancelled) {
               setTimeout(() => onDetectedRef.current(isbn13), 250);
             }
           });
         };
 
-        // 啟動指定鏡頭或優先後置鏡頭
+        // 啟動指定鏡頭或後置鏡頭（直接用 ideal "environment" 避免 exact 在部分裝置/桌面失敗）
         if (selectedCameraId) {
           await scanner.start(selectedCameraId, scanConfig, handleDecode, () => {});
         } else {
           try {
             await scanner.start(
-              { facingMode: { exact: "environment" } },
+              { facingMode: "environment" },
               scanConfig,
               handleDecode,
               () => {}
             );
           } catch {
-            try {
-              await scanner.start(
-                { facingMode: "environment" },
-                scanConfig,
-                handleDecode,
-                () => {}
-              );
-            } catch {
-              const list = await Html5Qrcode.getCameras();
-              if (!list.length) {
-                throw new Error("NO_CAMERA");
-              }
-              const rear =
-                list.find((c) => /back|rear|environment/i.test(c.label)) ??
-                list[list.length - 1];
-              await scanner.start(rear.id, scanConfig, handleDecode, () => {});
+            const list = await Html5Qrcode.getCameras();
+            if (!list.length) {
+              throw new Error("NO_CAMERA");
             }
+            setCameras(
+              list.map((c, i) => ({
+                id: c.id,
+                label: c.label || `鏡頭 ${i + 1}`,
+              }))
+            );
+            const rear =
+              list.find((c) => /back|rear|environment/i.test(c.label)) ??
+              list[list.length - 1];
+            await scanner.start(rear.id, scanConfig, handleDecode, () => {});
           }
         }
 
         if (cancelled) {
-          await safeStopScanner(scanner as unknown as typeof scannerRef.current);
+          const stopTask = safeStopScanner(scanner as unknown as typeof scannerRef.current);
+          stopPromiseRef.current = stopTask;
           return;
         }
 
         setStatus("scanning");
 
-        // 取得可用鏡頭清單（支援多鏡頭切換）
-        Html5Qrcode.getCameras()
-          .then((list) => {
-            if (!cancelled && list.length > 0) {
-              setCameras(
-                list.map((c, i) => ({
-                  id: c.id,
-                  label: c.label || `鏡頭 ${i + 1}`,
-                }))
-              );
-            }
-          })
-          .catch(() => {});
-
-        // 檢查手電筒與連續對焦能力
+        // 僅檢查手電筒能力（不於串流中呼叫 applyVideoConstraints(focusMode) 或 getCameras() 以免 iOS Safari 中斷畫面）
         try {
           const caps = scanner.getRunningTrackCapabilities?.() as
-            | (MediaTrackCapabilities & {
-                torch?: boolean;
-                focusMode?: string[];
-              })
+            | (MediaTrackCapabilities & { torch?: boolean })
             | undefined;
           if (caps?.torch) {
             setTorchSupported(true);
-          }
-          if (
-            caps?.focusMode?.includes("continuous") &&
-            scanner.applyVideoConstraints
-          ) {
-            void scanner
-              .applyVideoConstraints({
-                advanced: [
-                  { focusMode: "continuous" } as unknown as MediaTrackConstraintSet,
-                ],
-              })
-              .catch(() => {});
           }
         } catch {
           // ignore
@@ -354,7 +331,7 @@ export function IsbnBarcodeScanner({
           );
         } else {
           setErrorMessage(
-            "無法啟動即時相機預覽，建議改用「拍照／上傳條碼照」或「手動輸入 ISBN」。"
+            `無法啟動即時相機預覽（${msg}），建議改用「拍照／上傳條碼照」或「手動輸入 ISBN」。`
           );
         }
       }
@@ -367,7 +344,8 @@ export function IsbnBarcodeScanner({
       observer?.disconnect();
       const s = scannerRef.current;
       scannerRef.current = null;
-      void safeStopScanner(s);
+      const stopTask = safeStopScanner(s);
+      stopPromiseRef.current = stopTask;
     };
   }, [containerId, retryKey, selectedCameraId]);
 
