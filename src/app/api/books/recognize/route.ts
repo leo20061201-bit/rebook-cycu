@@ -283,8 +283,8 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  // 2. Google Cloud Vision TEXT_DETECTION
-  const visionKey = process.env.GOOGLE_CLOUD_VISION_API_KEY;
+  // 2. Google Cloud Vision TEXT_DETECTION + WEB_DETECTION（文字擷取＋以圖搜書，類似 Google 智慧鏡頭）
+  const visionKey = process.env.GOOGLE_CLOUD_VISION_API_KEY?.trim();
   if (visionKey) {
     try {
       const res = await fetch(
@@ -296,7 +296,10 @@ export async function POST(req: NextRequest) {
             requests: [
               {
                 image: { content: imageBase64 },
-                features: [{ type: "TEXT_DETECTION" }],
+                features: [
+                  { type: "TEXT_DETECTION" },
+                  { type: "WEB_DETECTION", maxResults: 5 },
+                ],
                 imageContext: { languageHints: ["zh-Hant", "en"] },
               },
             ],
@@ -310,6 +313,14 @@ export async function POST(req: NextRequest) {
           responses?: Array<{
             fullTextAnnotation?: { text?: string };
             textAnnotations?: Array<{ description?: string }>;
+            webDetection?: {
+              bestGuessLabels?: Array<{ label?: string }>;
+              webEntities?: Array<{ description?: string; score?: number }>;
+              pagesWithMatchingImages?: Array<{
+                url?: string;
+                pageTitle?: string;
+              }>;
+            };
           }>;
         };
         const first = data.responses?.[0];
@@ -322,11 +333,50 @@ export async function POST(req: NextRequest) {
           .map((l) => l.trim())
           .filter(Boolean);
 
-        if (lines.length > 0) {
+        const web = first?.webDetection;
+        const cleanPageTitle = (raw?: string) =>
+          (raw ?? "")
+            .replace(/<[^>]+>/g, "")
+            .replace(/\s*[-|｜–]\s*(博客來|誠品線上|三民網路書店|金石堂|天瓏網路書店|敦煌書局|讀冊生活|Amazon\.com|momo購物網).*$/i, "")
+            .replace(/^(博客來|誠品線上|天瓏網路書店)\s*[-|｜–]\s*/i, "")
+            .trim();
+
+        const bookstorePage = web?.pagesWithMatchingImages?.find((p) =>
+          /(books\.com\.tw|eslite|sanmin|kingstone|tenlong|cavesbooks|taaze|amazon)/i.test(
+            p.url ?? ""
+          )
+        );
+        const rawWebTitle =
+          cleanPageTitle(bookstorePage?.pageTitle) ||
+          cleanPageTitle(web?.pagesWithMatchingImages?.[0]?.pageTitle) ||
+          (web?.bestGuessLabels?.[0]?.label ?? "").trim();
+
+        const isbnMatch = fullText.replace(/[-\s]/g, "").match(/97[89]\d{10}/);
+        const normIsbn = isbnMatch ? normalizeIsbn(isbnMatch[0]) : null;
+
+        const structured: StructuredCoverBook | undefined =
+          rawWebTitle.length >= 2
+            ? {
+                title: rawWebTitle,
+                author: "",
+                publisher: "",
+                edition: "",
+                isbn13:
+                  normIsbn?.valid && normIsbn.isbn13 ? normIsbn.isbn13 : undefined,
+              }
+            : undefined;
+
+        if (lines.length > 0 || structured) {
           return NextResponse.json({
             ocrAvailable: true,
             provider: "google_vision",
-            lines,
+            structured,
+            lines:
+              lines.length > 0
+                ? lines
+                : rawWebTitle
+                  ? [rawWebTitle]
+                  : [],
           });
         }
       }
