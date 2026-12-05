@@ -309,24 +309,46 @@ async function queryTaiwanBookstores(isbn13: string): Promise<BookLookupResponse
         coverUrl: toHttpsUrl(imgMatch?.[1]),
       };
     },
-    // 4. 三民網路書店搜尋頁（僅擷取主搜尋結果區塊，避開側邊欄推薦廣告）
+    // 5. 三民網路書店搜尋頁（精準擷取 <div class="Title "> 主搜尋結果區塊，避開側邊欄推薦）
     async () => {
-      const url = `https://www.sanmin.com.tw/search/index?ct=ISBN&qu=${encodeURIComponent(isbn13)}`;
-      const res = await fetch(url, { headers: TW_BROWSER_HEADERS, signal: AbortSignal.timeout(4500) });
+      const url = `https://www.sanmin.com.tw/search/index?ct=K&qu=${encodeURIComponent(isbn13)}`;
+      const res = await fetch(url, { headers: TW_BROWSER_HEADERS, signal: AbortSignal.timeout(5000) });
       if (!res.ok) return null;
       const html = await res.text();
-      const blockMatch = html.match(/class=["'][^"']*resultBooks[^"']*["'][\s\S]{0,1200}/i);
-      if (!blockMatch) return null;
-      const titleMatch = blockMatch[0].match(/<h3[^>]*>\s*<a[^>]*>([^<]+)<\/a>/i);
-      const title = cleanBookstoreTitle(titleMatch?.[1] ?? "");
+      const cardMatch = html.match(
+        /<div class=["']Title\s*["']>\s*<a[^>]+href=["'](\/product\/index\/[^"']+)["'][^>]*>([\s\S]{0,1400})/i
+      );
+      if (!cardMatch) return null;
+      const block = cardMatch[2];
+      const h3Match = block.match(/<h3[^>]*>([\s\S]*?)<\/h3>/i);
+      const title = cleanBookstoreTitle(h3Match?.[1] ?? "");
       if (!title || /查無|搜尋結果/i.test(title)) return null;
+
+      const authorBlock = block.match(/<span class=["']Author["'][^>]*>([\s\S]*?)<\/span>\s*<\/span>/i)?.[1] ?? "";
+      const authorLinks = [...authorBlock.matchAll(/<a[^>]*>([^<]+)<\/a>/gi)]
+        .map((m) => decodeHtmlEntities(m[1]))
+        .filter(Boolean);
+      const author = authorLinks.join(" / ");
+
+      const pubBlock = block.match(/<span class=["']Publisher["'][^>]*>([\s\S]*?)<\/span>\s*<\/span>/i)?.[1] ?? "";
+      const pubMatch = pubBlock.match(/<a[^>]*>([^<]+)<\/a>/i);
+      const publisher = decodeHtmlEntities(pubMatch?.[1] ?? "");
+
+      const yearMatch = block.match(/出版日[：:]<\/b>\s*(\d{4})/i);
+      const prodCode = cardMatch[1].split("/").pop() ?? "";
+      const coverUrl =
+        prodCode.length >= 6
+          ? `https://cdnec.sanmin.com.tw/product_images/${prodCode.slice(0, 3)}/${prodCode}.jpg`
+          : undefined;
+
       return {
         title,
-        author: "",
-        publisher: "",
+        author,
+        publisher,
         edition: "第 1 版",
-        publishYear: new Date().getFullYear(),
+        publishYear: yearMatch ? Number(yearMatch[1]) : new Date().getFullYear(),
         isbn13,
+        coverUrl,
       };
     },
   ];
@@ -901,12 +923,44 @@ export async function GET(req: NextRequest) {
     } satisfies BookLookupResponse);
   }
 
-  // 2. 第二順位：並行查詢 Google Books API + Open Library API + CrossRef API
-  const [googleBook, openLibraryBook, crossRefBook] = await Promise.all([
+  // 2. 並行查詢 Google Books + Open Library + CrossRef + 台灣書店書目庫
+  //    對於台灣 ISBN（978957 / 978986 / 978626），Google Books 常把書名轉成羅馬拼音或漏缺出版社，
+  //    因此若台灣書店（三民／天瓏／敦煌／博客來）有命中繁中書目，優先採用台灣書店資料並以 Google Books 補圖！
+  const isTaiwanIsbn =
+    targetIsbn13.startsWith("978957") ||
+    targetIsbn13.startsWith("978986") ||
+    targetIsbn13.startsWith("978626");
+
+  const [googleBook, openLibraryBook, crossRefBook, twBook] = await Promise.all([
     queryGoogleBooks(targetIsbn13, targetIsbn10),
     queryOpenLibrary(targetIsbn13, targetIsbn10),
     queryCrossRefByIsbn(targetIsbn13),
+    queryTaiwanBookstores(targetIsbn13),
   ]);
+
+  if (twBook && (isTaiwanIsbn || !googleBook || !googleBook.publisher)) {
+    const enriched = await enrichBookMetadata(twBook, [
+      googleBook,
+      openLibraryBook,
+      crossRefBook,
+    ]);
+    const recommended = matchCoursesByTitle(enriched.title, allCourses, 5);
+    return NextResponse.json({
+      found: true,
+      source: "tw_bookstore",
+      normalizedIsbn13: targetIsbn13,
+      normalizedIsbn10: targetIsbn10,
+      book: {
+        ...enriched,
+        isbn10: targetIsbn10 ?? undefined,
+      },
+      matchedCourses: recommended.map((c) => ({
+        ...c,
+        usageCount: 0,
+        matchReason: "keyword_match",
+      })),
+    } satisfies BookLookupResponse);
+  }
 
   if (googleBook) {
     const enriched = await enrichBookMetadata(googleBook, [openLibraryBook, crossRefBook]);
@@ -968,8 +1022,7 @@ export async function GET(req: NextRequest) {
     } satisfies BookLookupResponse);
   }
 
-  // 3. 第三順位：台灣書店書目庫（敦煌 / 天瓏 / 博客來 / 三民）即時查詢，並依書名自動補全缺少之作者／出版社／封面
-  const twBook = await queryTaiwanBookstores(targetIsbn13);
+  // 3. 第三順位：台灣書店書目庫備援（若前述尚未回傳）
   if (twBook) {
     const enriched = await enrichBookMetadata(twBook);
     const recommended = matchCoursesByTitle(enriched.title, allCourses, 5);
