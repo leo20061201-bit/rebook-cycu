@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { getServerSupabase } from "@/lib/supabase/server";
 import {
   BookCard,
@@ -143,5 +143,43 @@ export async function GET() {
       books: [],
       listings: [],
     });
+  }
+}
+
+export async function POST(req: NextRequest) {
+  const supabase = getServerSupabase();
+  if (!supabase) {
+    return NextResponse.json({ persisted: false, source: "local_only" });
+  }
+
+  try {
+    const body = (await req.json()) as Partial<BookCard>;
+    if (!body.title?.trim()) {
+      return NextResponse.json({ error: "缺少書名" }, { status: 400 });
+    }
+
+    const { error } = await supabase.from("books").insert({
+      title: body.title.trim(),
+      authors: body.author ? body.author.split("/").map((a) => a.trim()).filter(Boolean) : [],
+      isbn_13: body.isbn?.trim() || null,
+      isbn_10: body.isbn10?.trim() || null,
+      publisher: body.publisher?.trim() || "",
+      edition: body.edition?.trim() || "第 1 版",
+      publish_year: body.publishYear ?? new Date().getFullYear(),
+      department_id: body.departmentId ?? "im",
+      grade: body.grade ?? "大二",
+      course_name: body.courseName?.trim() || "課程教材",
+      instructor: body.instructor?.trim() || "",
+      course_code: body.catalogCode ?? null,
+      cover_url: body.coverUrl ?? null,
+      list_price: body.newBookPrice ?? 600,
+    });
+
+    if (error) {
+      return NextResponse.json({ persisted: false, error: error.message });
+    }
+    return NextResponse.json({ persisted: true, source: "supabase" });
+  } catch {
+    return NextResponse.json({ persisted: false }, { status: 500 });
   }
 }

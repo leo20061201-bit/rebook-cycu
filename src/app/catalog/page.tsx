@@ -2,9 +2,10 @@
 
 import { Suspense, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { BookmarkCheck, Layers, LayoutGrid } from "lucide-react";
+import { BookPlus, BookmarkCheck, Layers, LayoutGrid } from "lucide-react";
 import { useRebook } from "@/context/RebookContext";
 import { CYCU_COLLEGES, CYCU_DEPARTMENTS } from "@/data/mockCatalog";
+import { AddCatalogBookModal } from "@/components/AddCatalogBookModal";
 import { BookCatalogExplorer } from "@/components/BookCatalogExplorer";
 import { BookCollectorCard } from "@/components/BookCollectorCard";
 import { BookQuickModal } from "@/components/BookQuickModal";
@@ -18,6 +19,7 @@ function CatalogContent() {
   const { books, listings, collectionIds, toggleCollect } = useRebook();
   const [viewMode, setViewMode] = useState<"explorer" | "grouped">("explorer");
   const [activeBook, setActiveBook] = useState<BookCard | null>(null);
+  const [addModalOpen, setAddModalOpen] = useState(false);
 
   const completionPct =
     books.length > 0 ? Math.round((collectionIds.length / books.length) * 100) : 0;
@@ -40,31 +42,41 @@ function CatalogContent() {
             </p>
           </div>
 
-          <div className="flex items-center gap-1.5 self-start rounded-2xl bg-[#F7FBFC] p-1 border border-[#DCECEF] md:self-auto">
+          <div className="flex flex-wrap items-center gap-2 self-start md:self-auto">
             <button
               type="button"
-              onClick={() => setViewMode("explorer")}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
-                viewMode === "explorer"
-                  ? "bg-[#2B7FA3] text-white shadow-xs"
-                  : "text-[#5F7785] hover:bg-white"
-              }`}
+              onClick={() => setAddModalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-2xl bg-[#2B7FA3] px-4 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#1e5bb8]"
             >
-              <LayoutGrid className="h-4 w-4" />
-              篩選網格檢視
+              <BookPlus className="h-4 w-4" />
+              新增書籍
             </button>
-            <button
-              type="button"
-              onClick={() => setViewMode("grouped")}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
-                viewMode === "grouped"
-                  ? "bg-[#2B7FA3] text-white shadow-xs"
-                  : "text-[#5F7785] hover:bg-white"
-              }`}
-            >
-              <Layers className="h-4 w-4" />
-              依學院圖鑑分區
-            </button>
+            <div className="flex items-center gap-1.5 rounded-2xl border border-[#DCECEF] bg-[#F7FBFC] p-1">
+              <button
+                type="button"
+                onClick={() => setViewMode("explorer")}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
+                  viewMode === "explorer"
+                    ? "bg-[#2B7FA3] text-white shadow-xs"
+                    : "text-[#5F7785] hover:bg-white"
+                }`}
+              >
+                <LayoutGrid className="h-4 w-4" />
+                篩選網格檢視
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("grouped")}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
+                  viewMode === "grouped"
+                    ? "bg-[#2B7FA3] text-white shadow-xs"
+                    : "text-[#5F7785] hover:bg-white"
+                }`}
+              >
+                <Layers className="h-4 w-4" />
+                依學院圖鑑分區
+              </button>
+            </div>
           </div>
         </div>
       </section>
@@ -132,6 +144,11 @@ function CatalogContent() {
       )}
 
       <BookQuickModal book={activeBook} onClose={() => setActiveBook(null)} />
+      <AddCatalogBookModal
+        open={addModalOpen}
+        onClose={() => setAddModalOpen(false)}
+        onCreated={(created) => setActiveBook(created)}
+      />
     </div>
   );
 }

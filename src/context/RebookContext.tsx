@@ -94,6 +94,22 @@ interface RebookState {
   profile: UserProfile;
 }
 
+export interface AddCatalogBookInput {
+  title: string;
+  author: string;
+  isbn: string;
+  publisher: string;
+  edition: string;
+  publishYear: number;
+  collegeId: string;
+  departmentId: string;
+  grade: GradeLevel;
+  courseName: string;
+  instructor: string;
+  coverUrl?: string;
+  newBookPrice: number;
+}
+
 interface RebookContextValue extends RebookState {
   hydrated: boolean;
   toasts: ToastMessage[];
@@ -113,6 +129,7 @@ interface RebookContextValue extends RebookState {
     listing: BookListing;
     matchedWishCount: number;
   };
+  addCatalogBook: (input: AddCatalogBookInput) => BookCard;
   removeListing: (listingId: string) => void;
   addWishlistItem: (input: CreateWishlistInput) => WishlistItem;
   removeWishlistItem: (id: string) => void;
@@ -514,6 +531,72 @@ export function RebookProvider({ children }: { children: React.ReactNode }) {
     return { book, listing, matchedWishCount };
   };
 
+  const addCatalogBook = (input: AddCatalogBookInput): BookCard => {
+    const norm = normalizeIsbn(input.isbn);
+    const normalizedIsbn13 = norm.isbn13 ?? input.isbn.replace(/[^0-9Xx]/g, "");
+
+    const existing = state.books.find((b) => {
+      const bClean = b.isbn.replace(/[^0-9Xx]/g, "").toUpperCase();
+      if (normalizedIsbn13 && bClean && bClean === normalizedIsbn13) return true;
+      if (norm.isbn10 && bClean && bClean === norm.isbn10) return true;
+      return b.title.trim().toLowerCase() === input.title.trim().toLowerCase();
+    });
+
+    if (existing) {
+      pushToast(`《${existing.title}》已收錄於圖鑑中！`, "info");
+      return existing;
+    }
+
+    const book: BookCard = {
+      id: `book-custom-${Date.now().toString().slice(-6)}`,
+      catalogCode: `CYCU-${input.departmentId.toUpperCase()}-${Math.floor(
+        100 + Math.random() * 899
+      )}`,
+      title: input.title.trim(),
+      author: input.author.trim() || "未標註作者",
+      isbn: normalizedIsbn13 || input.isbn.trim(),
+      isbn10: norm.isbn10 ?? undefined,
+      publisher: input.publisher.trim() || "未標註出版社",
+      edition: input.edition.trim() || "第 1 版",
+      publishYear: input.publishYear || new Date().getFullYear(),
+      collegeId: input.collegeId,
+      departmentId: input.departmentId,
+      grade: input.grade,
+      courseName: input.courseName.trim() || "系所課程教材",
+      instructor: input.instructor.trim() || "授課教師",
+      coverUrl: input.coverUrl?.trim() || undefined,
+      coverPalette: {
+        bgFrom: "#2B7FA3",
+        bgTo: "#0EA5E9",
+        badge: "自行收錄",
+      },
+      newBookPrice: Math.max(100, input.newBookPrice || 600),
+      libraryHolding: {
+        branch: "中原大學 張靜愚紀念圖書館",
+        callNumber: "請至中原圖書館館藏系統查詢",
+        totalCopies: 0,
+        availableCopies: 0,
+        statusText: "請前往中原圖書館查詢實際館藏",
+        locationNote: "教師指定參考書可能限館內閱覽",
+      },
+      tags: [input.grade, "同學收錄"],
+    };
+
+    setState((prev) => ({
+      ...prev,
+      books: [book, ...prev.books],
+    }));
+
+    void fetch("/api/catalog", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(book),
+    }).catch(() => {});
+
+    pushToast(`已將《${book.title}》新增至書籍圖鑑！`, "success");
+    return book;
+  };
+
   const removeListing = (listingId: string) => {
     setState((prev) => ({
       ...prev,
@@ -590,6 +673,7 @@ export function RebookProvider({ children }: { children: React.ReactNode }) {
         advanceTransactionStatus,
         submitReview,
         createListingWithBook,
+        addCatalogBook,
         removeListing,
         addWishlistItem,
         removeWishlistItem,
