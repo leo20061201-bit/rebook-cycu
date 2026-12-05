@@ -28,6 +28,8 @@ export function BookCollectorCard({
   onOpenModal,
 }: BookCollectorCardProps) {
   const [flipped, setFlipped] = useState(false);
+  const [imgError, setImgError] = useState(false);
+  const showRealCover = Boolean(book.coverUrl && !imgError);
 
   const availableListings = listings.filter((l) => l.isAvailable);
   const sellerCount = availableListings.length;
@@ -67,27 +69,48 @@ export function BookCollectorCard({
           }`}
           style={{
             borderRadius: "20px",
-            background: coverBg,
+            background: showRealCover ? "#0f172a" : coverBg,
             boxShadow: isCollected
               ? "0 0 0 2px #f2c14e, 0 1px 2px rgba(35,45,61,.06), 0 8px 24px -12px rgba(35,45,61,.25)"
               : "0 1px 2px rgba(35,45,61,.06), 0 8px 24px -12px rgba(35,45,61,.25)",
           }}
         >
-          {/* 書脊（左側深色條） */}
-          <div
-            className="pointer-events-none absolute left-0 top-0 h-full w-3"
-            style={{ background: "rgba(0,0,0,0.18)" }}
-          />
-          {/* 右上半透明大圓 */}
-          <div
-            className="pointer-events-none absolute -right-6 -top-6 h-24 w-24 rounded-full"
-            style={{ background: "rgba(255,255,255,0.15)" }}
-          />
-          {/* 右下旋轉方塊 */}
-          <div
-            className="pointer-events-none absolute bottom-12 right-3 h-10 w-10 rounded-xl"
-            style={{ background: "rgba(255,255,255,0.10)", transform: "rotate(12deg)" }}
-          />
+          {showRealCover ? (
+            <>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={book.coverUrl}
+                alt={book.title}
+                onError={() => setImgError(true)}
+                className="pointer-events-none absolute inset-0 h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+              />
+              <div
+                className="pointer-events-none absolute inset-0"
+                style={{
+                  background:
+                    "linear-gradient(180deg, rgba(15,23,42,0.52) 0%, rgba(15,23,42,0.08) 38%, rgba(15,23,42,0.45) 68%, rgba(15,23,42,0.88) 100%)",
+                }}
+              />
+            </>
+          ) : (
+            <>
+              {/* 書脊（左側深色條） */}
+              <div
+                className="pointer-events-none absolute left-0 top-0 h-full w-3"
+                style={{ background: "rgba(0,0,0,0.18)" }}
+              />
+              {/* 右上半透明大圓 */}
+              <div
+                className="pointer-events-none absolute -right-6 -top-6 h-24 w-24 rounded-full"
+                style={{ background: "rgba(255,255,255,0.15)" }}
+              />
+              {/* 右下旋轉方塊 */}
+              <div
+                className="pointer-events-none absolute bottom-12 right-3 h-10 w-10 rounded-xl"
+                style={{ background: "rgba(255,255,255,0.10)", transform: "rotate(12deg)" }}
+              />
+            </>
+          )}
 
           {/* ── 頂部：No.編號 + 愛心 ── */}
           <div className="relative z-10 flex items-start justify-between px-4 pt-4">
