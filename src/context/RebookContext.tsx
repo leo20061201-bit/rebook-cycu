@@ -426,11 +426,13 @@ export function RebookProvider({ children }: { children: React.ReactNode }) {
       ])
     );
 
+    const uploadedCover = input.coverUrl || input.images?.[0];
+
     const book: BookCard = matchedExisting
       ? {
           ...matchedExisting,
           courseIds: mergedCourseIds,
-          coverUrl: matchedExisting.coverUrl || input.coverUrl,
+          coverUrl: matchedExisting.coverUrl || uploadedCover,
         }
       : {
           id: `book-custom-${Date.now().toString().slice(-6)}`,
@@ -450,7 +452,7 @@ export function RebookProvider({ children }: { children: React.ReactNode }) {
           courseName: input.courseName,
           courseIds: mergedCourseIds,
           instructor: input.instructor,
-          coverUrl: input.coverUrl,
+          coverUrl: uploadedCover,
           coverPalette: {
             bgFrom: "#2B7FA3",
             bgTo: "#0EA5E9",

@@ -28,8 +28,8 @@ export function BookCollectorCard({
   onOpenModal,
 }: BookCollectorCardProps) {
   const [flipped, setFlipped] = useState(false);
-  const [imgError, setImgError] = useState(false);
-  const showRealCover = Boolean(book.coverUrl && !imgError);
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const showRealCover = Boolean(book.coverUrl && failedUrl !== book.coverUrl);
 
   const availableListings = listings.filter((l) => l.isAvailable);
   const sellerCount = availableListings.length;
@@ -81,7 +81,7 @@ export function BookCollectorCard({
               <img
                 src={book.coverUrl}
                 alt={book.title}
-                onError={() => setImgError(true)}
+                onError={() => setFailedUrl(book.coverUrl ?? null)}
                 className="pointer-events-none absolute inset-0 h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
               />
               <div

@@ -198,11 +198,33 @@ export default function HomePage() {
                     style={{
                       aspectRatio: "3/4",
                       borderRadius: "18px",
-                      background: `linear-gradient(160deg, hsl(${hue} 45% 52%), hsl(${(hue + 30) % 360} 42% 30%))`,
+                      background: book.coverUrl
+                        ? "#0f172a"
+                        : `linear-gradient(160deg, hsl(${hue} 45% 52%), hsl(${(hue + 30) % 360} 42% 30%))`,
                     }}
                   >
-                    <div className="pointer-events-none absolute -right-5 -top-5 h-20 w-20 rounded-full" style={{ background: "rgba(255,255,255,0.15)" }} />
-                    <div className="pointer-events-none absolute bottom-6 right-3 h-8 w-8 rounded-xl" style={{ background: "rgba(255,255,255,0.10)", transform: "rotate(12deg)" }} />
+                    {book.coverUrl ? (
+                      <>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={book.coverUrl}
+                          alt={book.title}
+                          className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+                        />
+                        <div
+                          className="pointer-events-none absolute inset-0"
+                          style={{
+                            background:
+                              "linear-gradient(180deg, rgba(15,23,42,0.45) 0%, rgba(15,23,42,0.12) 45%, rgba(15,23,42,0.85) 100%)",
+                          }}
+                        />
+                      </>
+                    ) : (
+                      <>
+                        <div className="pointer-events-none absolute -right-5 -top-5 h-20 w-20 rounded-full" style={{ background: "rgba(255,255,255,0.15)" }} />
+                        <div className="pointer-events-none absolute bottom-6 right-3 h-8 w-8 rounded-xl" style={{ background: "rgba(255,255,255,0.10)", transform: "rotate(12deg)" }} />
+                      </>
+                    )}
                     <span className="relative z-10 text-[10px] font-medium" style={{ color: "rgba(255,255,255,0.85)" }}>
                       {dept?.shortName ?? ""}
                     </span>
