@@ -53,6 +53,10 @@ function parseDataUrl(raw: string): { mimeType: string; data: string } | null {
 export async function GET() {
   return NextResponse.json({
     serverGeminiEnabled: Boolean(process.env.GEMINI_API_KEY?.trim()),
+    cloudVisionEnabled: Boolean(
+      process.env.GOOGLE_CLOUD_VISION_API_KEY?.trim() ||
+        process.env.GOOGLE_BOOKS_API_KEY?.trim()
+    ),
   });
 }
 
@@ -89,7 +93,10 @@ export async function POST(req: NextRequest) {
 
   const imageBase64 = mainImg?.data ?? condImg!.data;
 
-  // 1. Gemini Vision（純視覺 JSON 模式 + 多組免費 Key 輪替，省去 Search Grounding 429 損耗）
+  // 1. Gemini Vision（純視覺 JSON 模式 + 多組免費 Key 輪替；若同時已設 Cloud Vision，縮短逾時以確保不卡住後段）
+  const visionKey =
+    process.env.GOOGLE_CLOUD_VISION_API_KEY?.trim() ||
+    process.env.GOOGLE_BOOKS_API_KEY?.trim();
   const rawKeySource = clientGeminiKey || process.env.GEMINI_API_KEY || "";
   const geminiKeys = rawKeySource
     .split(/[,\n]+/)
@@ -136,11 +143,10 @@ export async function POST(req: NextRequest) {
         text: "請辨識這本書的封面書目資訊與書況，並嚴格只輸出 JSON。",
       });
 
-      const GEMINI_MODELS = [
-        "gemini-2.5-flash",
-        "gemini-2.0-flash",
-        "gemini-flash-latest",
-      ];
+      const GEMINI_MODELS = visionKey
+        ? ["gemini-2.5-flash"]
+        : ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest"];
+      const geminiTimeoutMs = visionKey ? 4500 : 8000;
 
       let res: Response | null = null;
       outer: for (const activeKey of geminiKeys) {
@@ -159,7 +165,7 @@ export async function POST(req: NextRequest) {
                     responseMimeType: "application/json",
                   },
                 }),
-                signal: AbortSignal.timeout(9000),
+                signal: AbortSignal.timeout(geminiTimeoutMs),
               }
             );
             if (attempt.ok) {
@@ -284,7 +290,6 @@ export async function POST(req: NextRequest) {
   }
 
   // 2. Google Cloud Vision TEXT_DETECTION + WEB_DETECTION（文字擷取＋以圖搜書，類似 Google 智慧鏡頭）
-  const visionKey = process.env.GOOGLE_CLOUD_VISION_API_KEY?.trim();
   if (visionKey) {
     try {
       const res = await fetch(

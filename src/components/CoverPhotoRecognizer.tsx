@@ -450,6 +450,7 @@ export function CoverPhotoRecognizer({
   const [geminiKey, setGeminiKey] = useState<string>("");
   const [geminiKeyDraft, setGeminiKeyDraft] = useState<string>("");
   const [serverGeminiEnabled, setServerGeminiEnabled] = useState(false);
+  const [cloudVisionEnabled, setCloudVisionEnabled] = useState(false);
   const [showKeyBox, setShowKeyBox] = useState(false);
   const [statusText, setStatusText] = useState("");
   const [progress, setProgress] = useState(0);
@@ -481,9 +482,12 @@ export function CoverPhotoRecognizer({
       }
       fetch("/api/books/recognize")
         .then((r) => (r.ok ? r.json() : null))
-        .then((data: { serverGeminiEnabled?: boolean } | null) => {
+        .then((data: { serverGeminiEnabled?: boolean; cloudVisionEnabled?: boolean } | null) => {
           if (data?.serverGeminiEnabled) {
             setServerGeminiEnabled(true);
+          }
+          if (data?.cloudVisionEnabled) {
+            setCloudVisionEnabled(true);
           }
         })
         .catch(() => {
@@ -860,6 +864,39 @@ export function CoverPhotoRecognizer({
           : await callDirectGeminiVision(pureBase64, geminiKey, condBase64);
 
         if (!result.ok) {
+          // 若本機 Gemini 失敗，自動備援嘗試伺服器 Cloud Vision（以圖搜書＋文字擷取）
+          setStatusText("Gemini 暫時無法回應，改用 Google Cloud Vision 以圖搜書...");
+          const serverFallback = await tryServerOcr(dataUrl, conditionPhoto);
+          if (serverFallback?.structured || (serverFallback && serverFallback.lines.length > 0)) {
+            setOcrProvider(serverFallback.provider);
+            setOcrLines(serverFallback.lines);
+            if (serverFallback.conditionAnalysis) {
+              setConditionSuggestion(serverFallback.conditionAnalysis);
+            }
+            const st = serverFallback.structured;
+            const q = st?.isbn13 || st?.title || buildQueryFromLines(serverFallback.lines);
+            setQuery(q);
+            setPhase("results");
+            if (q) {
+              await searchCandidates(
+                q,
+                st
+                  ? {
+                      title: st.title,
+                      author: st.author,
+                      publisher: st.publisher,
+                      edition: st.edition || undefined,
+                      publishYear: st.publishYear ?? new Date().getFullYear(),
+                      isbn13: st.isbn13,
+                      coverUrl: dataUrl,
+                      source: "catalog_db",
+                      conditionSuggestion: serverFallback.conditionAnalysis,
+                    }
+                  : undefined
+              );
+            }
+            return;
+          }
           setGeminiError(result.error);
           setPhase("results");
           return;
@@ -1081,18 +1118,18 @@ export function CoverPhotoRecognizer({
                 <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
                   ✓ 已啟用本機自訂 API Key
                 </span>
-              ) : serverGeminiEnabled ? (
+              ) : serverGeminiEnabled || cloudVisionEnabled ? (
                 <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
-                  ✓ 已套用共用 AI 金鑰
+                  ✓ 已連結 {cloudVisionEnabled ? "Cloud Vision 以圖搜書" : "共用 AI 金鑰"}
                 </span>
               ) : null}
             </span>
-            {!geminiKey && serverGeminiEnabled && (
+            {!geminiKey && (serverGeminiEnabled || cloudVisionEnabled) && (
               <p className="text-[11px] text-emerald-700">
-                網站已內建共用 Gemini Vision 金鑰，所有使用者皆可直接拍封面辨識（無需自行填寫 Key）。
+                網站已連結雲端視覺辨識（{cloudVisionEnabled ? "Google Cloud Vision 以圖搜書＋文字擷取" : "Gemini Vision"}），所有使用者皆可直接拍封面辨識。
               </p>
             )}
-            {!geminiKey && !serverGeminiEnabled && (
+            {!geminiKey && !serverGeminiEnabled && !cloudVisionEnabled && (
               <p className="text-[11px] text-amber-700">
                 輸入本機 Gemini API Key 可啟用高精準度 AI 封面辨識（未設定將退回離線 OCR）。
               </p>
