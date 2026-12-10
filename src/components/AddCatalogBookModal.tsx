@@ -2,7 +2,9 @@
 
 import { useEffect, useState } from "react";
 import {
+  Barcode,
   BookPlus,
+  Camera,
   ImagePlus,
   Loader2,
   Search,
@@ -10,6 +12,11 @@ import {
 } from "lucide-react";
 import { CYCU_DEPARTMENTS } from "@/data/mockCatalog";
 import { useRebook } from "@/context/RebookContext";
+import {
+  CoverCandidate,
+  CoverPhotoRecognizer,
+} from "@/components/CoverPhotoRecognizer";
+import { IsbnBarcodeScanner } from "@/components/IsbnBarcodeScanner";
 import { compressCoverFileToDataUrl } from "@/lib/imageUtils";
 import { validateISBN } from "@/lib/isbn";
 import { saveVerifiedBookEntry } from "@/lib/verifiedBookCache";
@@ -45,6 +52,7 @@ export function AddCatalogBookModal({
   const [newBookPrice, setNewBookPrice] = useState<number>(600);
   const [coverUrl, setCoverUrl] = useState("");
   const [lookingUp, setLookingUp] = useState(false);
+  const [scanMode, setScanMode] = useState<"input" | "barcode" | "photo">("input");
 
   // 開啟時自動載入尚未送出的即時草稿
   useEffect(() => {
@@ -128,8 +136,9 @@ export function AddCatalogBookModal({
 
   if (!open) return null;
 
-  const handleLookupIsbn = async () => {
-    const check = validateISBN(isbn.trim());
+  const handleLookupIsbn = async (overrideIsbn?: string, fallbackPhoto?: string) => {
+    const target = (overrideIsbn ?? isbn).trim();
+    const check = validateISBN(target);
     if (!check.valid || !check.isbn13) {
       pushToast("請先輸入有效的 10 碼或 13 碼 ISBN", "warning");
       return;
@@ -148,6 +157,7 @@ export function AddCatalogBookModal({
         if (data.book.edition) setEdition(data.book.edition);
         if (data.book.publishYear) setPublishYear(data.book.publishYear);
         if (data.book.coverUrl) setCoverUrl(data.book.coverUrl);
+        else if (fallbackPhoto) setCoverUrl(fallbackPhoto);
         if (data.matchedCourses.length > 0) {
           const top = data.matchedCourses[0];
           setDepartmentId(top.departmentId);
@@ -157,6 +167,7 @@ export function AddCatalogBookModal({
         pushToast("已自動帶入書目資訊，可微調後儲存！", "success");
       } else {
         setIsbn(check.isbn13);
+        if (fallbackPhoto) setCoverUrl((prev) => prev || fallbackPhoto);
         pushToast("外部資料庫查無此 ISBN，請直接手動填寫書目。", "info");
       }
     } catch {
@@ -164,6 +175,24 @@ export function AddCatalogBookModal({
     } finally {
       setLookingUp(false);
     }
+  };
+
+  const handleCandidatePicked = (candidate: CoverCandidate, photoDataUrl: string) => {
+    setScanMode("input");
+    setTitle(candidate.title);
+    if (candidate.author) setAuthor(candidate.author);
+    if (candidate.publisher) setPublisher(candidate.publisher);
+    if (candidate.edition) setEdition(candidate.edition);
+    if (candidate.publishYear) setPublishYear(candidate.publishYear);
+    if (candidate.isbn13) {
+      setIsbn(candidate.isbn13);
+      void handleLookupIsbn(candidate.isbn13, candidate.coverUrl || photoDataUrl);
+      return;
+    }
+    if (candidate.coverUrl || photoDataUrl) {
+      setCoverUrl(candidate.coverUrl || photoDataUrl);
+    }
+    pushToast("已依封面辨識結果帶入書目，可微調後儲存！", "success");
   };
 
   const handleCoverUpload = async (file?: File) => {
@@ -261,33 +290,105 @@ export function AddCatalogBookModal({
         </div>
 
         <form onSubmit={handleSubmit} className="mt-4 space-y-4">
-          {/* ISBN 快速查詢 */}
-          <div className="rounded-2xl border border-[#DCECEF] bg-[#F7FBFC] p-3.5">
-            <label className="mb-1.5 block text-xs font-bold text-[#243B4A]">
-              ISBN-13 / ISBN-10（選填，可自動帶入）
-            </label>
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={isbn}
-                onChange={(e) => setIsbn(e.target.value)}
-                placeholder="例：9786269789504"
-                className="min-w-0 flex-1 rounded-xl border border-[#DCECEF] bg-white px-3 py-2 font-mono text-sm text-slate-900 outline-none focus:border-[#2B7FA3]"
-              />
-              <button
-                type="button"
-                disabled={lookingUp}
-                onClick={() => void handleLookupIsbn()}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#2B7FA3] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#1e5bb8] disabled:opacity-60"
-              >
-                {lookingUp ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Search className="h-3.5 w-3.5" />
-                )}
-                查書自動帶入
-              </button>
+          {/* ISBN 掃描／拍照辨識／手動查詢切換 */}
+          <div className="space-y-3 rounded-2xl border border-[#DCECEF] bg-[#F7FBFC] p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="text-xs font-bold text-[#243B4A]">
+                ISBN 掃描或拍封面辨識（自動帶入書目）
+              </label>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setScanMode("input")}
+                  className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-bold transition ${
+                    scanMode === "input"
+                      ? "bg-[#2B7FA3] text-white"
+                      : "border border-[#DCECEF] bg-white text-slate-600 hover:border-[#2B7FA3]"
+                  }`}
+                >
+                  <Search className="h-3 w-3" />
+                  輸入 ISBN
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScanMode("barcode")}
+                  className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-bold transition ${
+                    scanMode === "barcode"
+                      ? "bg-[#2B7FA3] text-white"
+                      : "border border-[#DCECEF] bg-white text-slate-600 hover:border-[#2B7FA3]"
+                  }`}
+                >
+                  <Barcode className="h-3 w-3" />
+                  掃描條碼
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScanMode("photo")}
+                  className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-bold transition ${
+                    scanMode === "photo"
+                      ? "bg-[#2B7FA3] text-white"
+                      : "border border-[#DCECEF] bg-white text-slate-600 hover:border-[#2B7FA3]"
+                  }`}
+                >
+                  <Camera className="h-3 w-3" />
+                  拍封面辨識
+                </button>
+              </div>
             </div>
+
+            {scanMode === "barcode" && (
+              <IsbnBarcodeScanner
+                onDetected={(code) => {
+                  setScanMode("input");
+                  setIsbn(code);
+                  void handleLookupIsbn(code);
+                }}
+                onFallbackToManual={() => setScanMode("input")}
+                onSkipToForm={() => setScanMode("input")}
+              />
+            )}
+
+            {scanMode === "photo" && (
+              <CoverPhotoRecognizer
+                onIsbnFound={(isbn13, photoDataUrl) => {
+                  setScanMode("input");
+                  setIsbn(isbn13);
+                  if (photoDataUrl) setCoverUrl(photoDataUrl);
+                  void handleLookupIsbn(isbn13, photoDataUrl);
+                }}
+                onCandidatePicked={handleCandidatePicked}
+                onManualWithPhoto={(photoDataUrl, guessedTitle) => {
+                  if (photoDataUrl) setCoverUrl(photoDataUrl);
+                  if (guessedTitle && !title) setTitle(guessedTitle);
+                  setScanMode("input");
+                }}
+              />
+            )}
+
+            {scanMode === "input" && (
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={isbn}
+                  onChange={(e) => setIsbn(e.target.value)}
+                  placeholder="例：9786269789504（或點上方掃描條碼／拍封面）"
+                  className="min-w-0 flex-1 rounded-xl border border-[#DCECEF] bg-white px-3 py-2 font-mono text-sm text-slate-900 outline-none focus:border-[#2B7FA3]"
+                />
+                <button
+                  type="button"
+                  disabled={lookingUp}
+                  onClick={() => void handleLookupIsbn()}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#2B7FA3] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#1e5bb8] disabled:opacity-60"
+                >
+                  {lookingUp ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Search className="h-3.5 w-3.5" />
+                  )}
+                  查書自動帶入
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
