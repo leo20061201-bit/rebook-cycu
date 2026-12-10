@@ -713,6 +713,7 @@ export function CoverPhotoRecognizer({
         provider?: string | null;
         lines: string[];
         geminiError?: string | null;
+        visionError?: string | null;
         conditionAnalysis?: AiConditionSuggestion;
         structured?: {
           title: string;
@@ -726,9 +727,10 @@ export function CoverPhotoRecognizer({
           skillFocus?: string;
         };
       };
-      if (data.geminiError && !data.ocrAvailable) {
+      const cloudReason = data.visionError || data.geminiError;
+      if (cloudReason && !data.ocrAvailable) {
         setSearchMessage(
-          `AI 雲端視覺暫時無法使用（${data.geminiError}），已改用離線辨識；若書名不準請直接於下方輸入書名搜尋。`
+          `AI 雲端視覺暫時無法使用（${cloudReason}），已改用離線辨識；若書名不準請直接於下方輸入書名搜尋。`
         );
       }
       if (

@@ -143,10 +143,12 @@ export async function POST(req: NextRequest) {
         text: "請辨識這本書的封面書目資訊與書況，並嚴格只輸出 JSON。",
       });
 
-      const GEMINI_MODELS = visionKey
-        ? ["gemini-2.5-flash"]
-        : ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest"];
-      const geminiTimeoutMs = visionKey ? 4500 : 8000;
+      const GEMINI_MODELS = [
+        "gemini-2.5-flash",
+        "gemini-flash-latest",
+        "gemini-2.0-flash",
+      ];
+      const geminiTimeoutMs = visionKey ? 3500 : 7500;
 
       let res: Response | null = null;
       outer: for (const activeKey of geminiKeys) {
@@ -290,6 +292,7 @@ export async function POST(req: NextRequest) {
   }
 
   // 2. Google Cloud Vision TEXT_DETECTION + WEB_DETECTION（文字擷取＋以圖搜書，類似 Google 智慧鏡頭）
+  let visionErrorMsg: string | null = null;
   if (visionKey) {
     try {
       const res = await fetch(
@@ -313,7 +316,16 @@ export async function POST(req: NextRequest) {
         }
       );
 
-      if (res.ok) {
+      if (!res.ok) {
+        let detail = "";
+        try {
+          const errJson = (await res.json()) as { error?: { message?: string } };
+          detail = errJson.error?.message ?? "";
+        } catch {
+          // ignore
+        }
+        visionErrorMsg = `Cloud Vision (${res.status})${detail ? `：${detail}` : ""}`;
+      } else {
         const data = (await res.json()) as {
           responses?: Array<{
             fullTextAnnotation?: { text?: string };
@@ -386,7 +398,7 @@ export async function POST(req: NextRequest) {
         }
       }
     } catch {
-      // Fallback to client OCR
+      visionErrorMsg = "Cloud Vision 連線逾時";
     }
   }
 
@@ -395,5 +407,6 @@ export async function POST(req: NextRequest) {
     provider: null,
     lines: [],
     geminiError: geminiErrorMsg,
+    visionError: visionErrorMsg,
   });
 }
