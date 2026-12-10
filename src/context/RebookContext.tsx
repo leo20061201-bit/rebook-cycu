@@ -295,18 +295,50 @@ export function RebookProvider({ children }: { children: React.ReactNode }) {
             listings?: BookListing[];
           } | null
         ) => {
-          if (data?.source === "supabase" && data.books && data.books.length > 0) {
-            updateStore((prev) => {
-              const remoteIds = new Set(data.books!.map((b) => b.id));
-              const localOnlyBooks = prev.books.filter(
-                (b) => b.id.startsWith("book-custom-") && !remoteIds.has(b.id)
-              );
-              return {
-                ...prev,
-                books: [...localOnlyBooks, ...data.books!],
-                listings: data.listings ?? prev.listings,
-              };
-            });
+          if (data?.source === "supabase") {
+            const remoteBooks = data.books ?? [];
+            const remoteIds = new Set(remoteBooks.map((b) => b.id));
+            const remoteIsbns = new Set(
+              remoteBooks
+                .map((b) => b.isbn.replace(/[^0-9Xx]/g, "").toUpperCase())
+                .filter(Boolean)
+            );
+            const remoteTitles = new Set(
+              remoteBooks.map((b) => b.title.trim().toLowerCase()).filter(Boolean)
+            );
+
+            const isInRemote = (b: BookCard) => {
+              if (remoteIds.has(b.id)) return true;
+              const clean = b.isbn.replace(/[^0-9Xx]/g, "").toUpperCase();
+              if (clean && remoteIsbns.has(clean)) return true;
+              return remoteTitles.has(b.title.trim().toLowerCase());
+            };
+
+            const pendingSyncBooks = storeSnapshot.books.filter(
+              (b) => b.id.startsWith("book-custom-") && !isInRemote(b)
+            );
+
+            // 自動將本機新增但尚未寫入 Supabase 的書籍同步至雲端
+            for (const localBook of pendingSyncBooks) {
+              void fetch("/api/catalog", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(localBook),
+              }).catch(() => {});
+            }
+
+            if (remoteBooks.length > 0) {
+              updateStore((prev) => {
+                const localOnlyBooks = prev.books.filter(
+                  (b) => b.id.startsWith("book-custom-") && !isInRemote(b)
+                );
+                return {
+                  ...prev,
+                  books: [...localOnlyBooks, ...remoteBooks],
+                  listings: data.listings ?? prev.listings,
+                };
+              });
+            }
           }
         }
       )

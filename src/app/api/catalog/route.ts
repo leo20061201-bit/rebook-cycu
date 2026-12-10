@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { CYCU_DEPARTMENTS } from "@/data/mockCatalog";
 import { getServerSupabase } from "@/lib/supabase/server";
 import {
   BookCard,
@@ -56,6 +57,7 @@ export async function GET() {
         ? (b.authors as string[]).join(" / ")
         : String(b.author ?? "");
       const deptId = String(b.department_id ?? "im");
+      const matchedDept = CYCU_DEPARTMENTS.find((d) => d.id === deptId);
       const grade = (["大一", "大二", "大三", "大四"].includes(String(b.grade))
         ? String(b.grade)
         : "大二") as GradeLevel;
@@ -70,7 +72,7 @@ export async function GET() {
         publisher: String(b.publisher ?? ""),
         edition: String(b.edition ?? "第 1 版"),
         publishYear: Number(b.publish_year ?? new Date().getFullYear()),
-        collegeId: "business",
+        collegeId: matchedDept?.collegeId ?? "business",
         departmentId: deptId,
         grade,
         courseName: String(b.course_name ?? "課程教材"),
@@ -158,11 +160,40 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "缺少書名" }, { status: 400 });
     }
 
+    const cleanIsbn13 = (body.isbn ?? "").replace(/[^0-9]/g, "");
+    const isbn13Value = cleanIsbn13.length === 13 ? cleanIsbn13 : null;
+
+    if (isbn13Value) {
+      const { data: existing } = await supabase
+        .from("books")
+        .select("id, cover_url")
+        .eq("isbn_13", isbn13Value)
+        .maybeSingle();
+
+      if (existing) {
+        if (!existing.cover_url && body.coverUrl) {
+          await supabase
+            .from("books")
+            .update({ cover_url: body.coverUrl })
+            .eq("id", existing.id);
+        }
+        return NextResponse.json({
+          persisted: true,
+          source: "supabase",
+          duplicate: true,
+        });
+      }
+    }
+
     const { error } = await supabase.from("books").insert({
       title: body.title.trim(),
-      authors: body.author ? body.author.split("/").map((a) => a.trim()).filter(Boolean) : [],
-      isbn_13: body.isbn?.trim() || null,
-      isbn_10: body.isbn10?.trim() || null,
+      authors: body.author
+        ? body.author
+            .split("/")
+            .map((a) => a.trim())
+            .filter(Boolean)
+        : [],
+      isbn_13: isbn13Value,
       publisher: body.publisher?.trim() || "",
       edition: body.edition?.trim() || "第 1 版",
       publish_year: body.publishYear ?? new Date().getFullYear(),
@@ -170,7 +201,7 @@ export async function POST(req: NextRequest) {
       grade: body.grade ?? "大二",
       course_name: body.courseName?.trim() || "課程教材",
       instructor: body.instructor?.trim() || "",
-      course_code: body.catalogCode ?? null,
+      course_code: body.catalogCode ?? `CYCU-${(body.departmentId ?? "im").toUpperCase()}-101`,
       cover_url: body.coverUrl ?? null,
       list_price: body.newBookPrice ?? 600,
     });
