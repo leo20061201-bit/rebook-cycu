@@ -36,6 +36,7 @@ import {
   validateISBN,
 } from "@/lib/isbn";
 import { verifyBookConsistency, VisionSignals } from "@/lib/bookVerification";
+import { compressCoverFileToDataUrl } from "@/lib/imageUtils";
 import { saveVerifiedBookEntry } from "@/lib/verifiedBookCache";
 import {
   BookCard,
@@ -1033,16 +1034,11 @@ function SellPageWizard({
                   type="file"
                   accept="image/*"
                   className="hidden"
-                  onChange={(e) => {
+                  onChange={async (e) => {
                     const file = e.target.files?.[0];
                     if (!file) return;
-                    const reader = new FileReader();
-                    reader.onload = () => {
-                      if (typeof reader.result === "string") {
-                        setCoverUrl(reader.result);
-                      }
-                    };
-                    reader.readAsDataURL(file);
+                    const compressed = await compressCoverFileToDataUrl(file, 480, 0.75);
+                    setCoverUrl(compressed);
                   }}
                 />
               </label>

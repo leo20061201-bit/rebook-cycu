@@ -158,13 +158,47 @@ function emitStoreChange() {
   storeListeners.forEach((listener) => listener());
 }
 
+function persistStoreToLocalStorage(snapshot: RebookState) {
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
+    return true;
+  } catch {
+    // 若因上傳圖片過大觸發 5MB 配額上限，優先清除舊刊登附圖並保留最新新增的書籍與封面
+    try {
+      const compactListings = snapshot.listings.map((l, idx) =>
+        idx === 0
+          ? { ...l, images: (l.images ?? []).slice(0, 1) }
+          : { ...l, images: [] }
+      );
+      const compactSnapshot: RebookState = {
+        ...snapshot,
+        listings: compactListings,
+      };
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(compactSnapshot));
+      return true;
+    } catch {
+      try {
+        const minimalSnapshot: RebookState = {
+          ...snapshot,
+          listings: snapshot.listings.map((l) => ({ ...l, images: [] })),
+          books: snapshot.books.map((b, idx) =>
+            idx === 0 || !b.coverUrl?.startsWith("data:image")
+              ? b
+              : { ...b, coverUrl: undefined }
+          ),
+        };
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(minimalSnapshot));
+        return true;
+      } catch {
+        return false;
+      }
+    }
+  }
+}
+
 function updateStore(updater: (prev: RebookState) => RebookState) {
   storeSnapshot = updater(storeSnapshot);
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(storeSnapshot));
-  } catch {
-    // Ignore quota errors (e.g. very large uploaded cover data URLs)
-  }
+  persistStoreToLocalStorage(storeSnapshot);
   emitStoreChange();
 }
 
@@ -261,11 +295,17 @@ export function RebookProvider({ children }: { children: React.ReactNode }) {
           } | null
         ) => {
           if (data?.source === "supabase" && data.books && data.books.length > 0) {
-            updateStore((prev) => ({
-              ...prev,
-              books: data.books!,
-              listings: data.listings ?? prev.listings,
-            }));
+            updateStore((prev) => {
+              const remoteIds = new Set(data.books!.map((b) => b.id));
+              const localOnlyBooks = prev.books.filter(
+                (b) => b.id.startsWith("book-custom-") && !remoteIds.has(b.id)
+              );
+              return {
+                ...prev,
+                books: [...localOnlyBooks, ...data.books!],
+                listings: data.listings ?? prev.listings,
+              };
+            });
           }
         }
       )

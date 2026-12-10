@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   BookPlus,
   ImagePlus,
@@ -10,9 +10,12 @@ import {
 } from "lucide-react";
 import { CYCU_DEPARTMENTS } from "@/data/mockCatalog";
 import { useRebook } from "@/context/RebookContext";
+import { compressCoverFileToDataUrl } from "@/lib/imageUtils";
 import { validateISBN } from "@/lib/isbn";
 import { saveVerifiedBookEntry } from "@/lib/verifiedBookCache";
 import type { BookCard, BookLookupResponse, GradeLevel } from "@/types/rebook";
+
+const DRAFT_STORAGE_KEY = "rebook-add-catalog-draft-v1";
 
 interface AddCatalogBookModalProps {
   open: boolean;
@@ -42,6 +45,86 @@ export function AddCatalogBookModal({
   const [newBookPrice, setNewBookPrice] = useState<number>(600);
   const [coverUrl, setCoverUrl] = useState("");
   const [lookingUp, setLookingUp] = useState(false);
+
+  // 開啟時自動載入尚未送出的即時草稿
+  useEffect(() => {
+    if (!open) return;
+    const timer = window.setTimeout(() => {
+      try {
+        const raw = window.localStorage.getItem(DRAFT_STORAGE_KEY);
+        if (!raw) return;
+        const draft = JSON.parse(raw) as Partial<{
+          isbn: string;
+          title: string;
+          author: string;
+          publisher: string;
+          edition: string;
+          publishYear: number;
+          departmentId: string;
+          grade: GradeLevel;
+          courseName: string;
+          instructor: string;
+          newBookPrice: number;
+          coverUrl: string;
+        }>;
+        if (draft.isbn) setIsbn(draft.isbn);
+        if (draft.title) setTitle(draft.title);
+        if (draft.author) setAuthor(draft.author);
+        if (draft.publisher) setPublisher(draft.publisher);
+        if (draft.edition) setEdition(draft.edition);
+        if (draft.publishYear) setPublishYear(draft.publishYear);
+        if (draft.departmentId) setDepartmentId(draft.departmentId);
+        if (draft.grade) setGrade(draft.grade);
+        if (draft.courseName) setCourseName(draft.courseName);
+        if (draft.instructor) setInstructor(draft.instructor);
+        if (draft.newBookPrice) setNewBookPrice(draft.newBookPrice);
+        if (draft.coverUrl) setCoverUrl(draft.coverUrl);
+      } catch {
+        // ignore draft read errors
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [open]);
+
+  // 任一欄位異動時即時寫入草稿
+  useEffect(() => {
+    if (!open) return;
+    try {
+      window.localStorage.setItem(
+        DRAFT_STORAGE_KEY,
+        JSON.stringify({
+          isbn,
+          title,
+          author,
+          publisher,
+          edition,
+          publishYear,
+          departmentId,
+          grade,
+          courseName,
+          instructor,
+          newBookPrice,
+          coverUrl,
+        })
+      );
+    } catch {
+      // ignore draft quota errors
+    }
+  }, [
+    open,
+    isbn,
+    title,
+    author,
+    publisher,
+    edition,
+    publishYear,
+    departmentId,
+    grade,
+    courseName,
+    instructor,
+    newBookPrice,
+    coverUrl,
+  ]);
 
   if (!open) return null;
 
@@ -83,15 +166,14 @@ export function AddCatalogBookModal({
     }
   };
 
-  const handleCoverUpload = (file?: File) => {
+  const handleCoverUpload = async (file?: File) => {
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === "string") {
-        setCoverUrl(reader.result);
-      }
-    };
-    reader.readAsDataURL(file);
+    try {
+      const compressed = await compressCoverFileToDataUrl(file, 480, 0.72);
+      setCoverUrl(compressed);
+    } catch {
+      pushToast("無法讀取這張圖片，請換一張再試", "warning");
+    }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -142,6 +224,11 @@ export function AddCatalogBookModal({
       newBookPrice: Number(newBookPrice) || 600,
     });
 
+    try {
+      window.localStorage.removeItem(DRAFT_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
     onCreated?.(created);
     onClose();
   };
