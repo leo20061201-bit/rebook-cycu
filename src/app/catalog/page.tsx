@@ -2,10 +2,9 @@
 
 import { Suspense, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { BookPlus, BookmarkCheck, Layers, LayoutGrid } from "lucide-react";
+import { BookmarkCheck, Layers, LayoutGrid } from "lucide-react";
 import { useRebook } from "@/context/RebookContext";
 import { CYCU_COLLEGES, CYCU_DEPARTMENTS } from "@/data/mockCatalog";
-import { AddCatalogBookModal } from "@/components/AddCatalogBookModal";
 import { BookCatalogExplorer } from "@/components/BookCatalogExplorer";
 import { BookCollectorCard } from "@/components/BookCollectorCard";
 import { BookQuickModal } from "@/components/BookQuickModal";
@@ -19,7 +18,6 @@ function CatalogContent() {
   const { books, listings, collectionIds, toggleCollect } = useRebook();
   const [viewMode, setViewMode] = useState<"explorer" | "grouped">("explorer");
   const [activeBook, setActiveBook] = useState<BookCard | null>(null);
-  const [addModalOpen, setAddModalOpen] = useState(false);
 
   const completionPct =
     books.length > 0 ? Math.round((collectionIds.length / books.length) * 100) : 0;
@@ -43,14 +41,6 @@ function CatalogContent() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 self-start md:self-auto">
-            <button
-              type="button"
-              onClick={() => setAddModalOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-2xl bg-[#2B7FA3] px-4 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#1e5bb8]"
-            >
-              <BookPlus className="h-4 w-4" />
-              新增書籍
-            </button>
             <div className="flex items-center gap-1.5 rounded-2xl border border-[#DCECEF] bg-[#F7FBFC] p-1">
               <button
                 type="button"
@@ -144,11 +134,6 @@ function CatalogContent() {
       )}
 
       <BookQuickModal book={activeBook} onClose={() => setActiveBook(null)} />
-      <AddCatalogBookModal
-        open={addModalOpen}
-        onClose={() => setAddModalOpen(false)}
-        onCreated={(created) => setActiveBook(created)}
-      />
     </div>
   );
 }
