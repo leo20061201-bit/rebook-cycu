@@ -24,10 +24,19 @@ import type { BookCard, BookLookupResponse, GradeLevel } from "@/types/rebook";
 
 const DRAFT_STORAGE_KEY = "rebook-add-catalog-draft-v1";
 
+export interface PrefillCourseInfo {
+  id: string;
+  departmentId: string;
+  grade: GradeLevel;
+  courseName: string;
+  instructor?: string;
+}
+
 interface AddCatalogBookModalProps {
   open: boolean;
   onClose: () => void;
   onCreated?: (book: BookCard) => void;
+  prefillCourse?: PrefillCourseInfo | null;
 }
 
 const GRADES: GradeLevel[] = ["大一", "大二", "大三", "大四"];
@@ -36,6 +45,7 @@ export function AddCatalogBookModal({
   open,
   onClose,
   onCreated,
+  prefillCourse,
 }: AddCatalogBookModalProps) {
   const { addCatalogBook, pushToast } = useRebook();
 
@@ -54,45 +64,54 @@ export function AddCatalogBookModal({
   const [lookingUp, setLookingUp] = useState(false);
   const [scanMode, setScanMode] = useState<"input" | "barcode" | "photo">("input");
 
-  // 開啟時自動載入尚未送出的即時草稿
+  // 開啟時自動載入尚未送出的即時草稿，並套用指定課程資訊
   useEffect(() => {
     if (!open) return;
     const timer = window.setTimeout(() => {
       try {
         const raw = window.localStorage.getItem(DRAFT_STORAGE_KEY);
-        if (!raw) return;
-        const draft = JSON.parse(raw) as Partial<{
-          isbn: string;
-          title: string;
-          author: string;
-          publisher: string;
-          edition: string;
-          publishYear: number;
-          departmentId: string;
-          grade: GradeLevel;
-          courseName: string;
-          instructor: string;
-          newBookPrice: number;
-          coverUrl: string;
-        }>;
-        if (draft.isbn) setIsbn(draft.isbn);
-        if (draft.title) setTitle(draft.title);
-        if (draft.author) setAuthor(draft.author);
-        if (draft.publisher) setPublisher(draft.publisher);
-        if (draft.edition) setEdition(draft.edition);
-        if (draft.publishYear) setPublishYear(draft.publishYear);
-        if (draft.departmentId) setDepartmentId(draft.departmentId);
-        if (draft.grade) setGrade(draft.grade);
-        if (draft.courseName) setCourseName(draft.courseName);
-        if (draft.instructor) setInstructor(draft.instructor);
-        if (draft.newBookPrice) setNewBookPrice(draft.newBookPrice);
-        if (draft.coverUrl) setCoverUrl(draft.coverUrl);
+        if (raw) {
+          const draft = JSON.parse(raw) as Partial<{
+            isbn: string;
+            title: string;
+            author: string;
+            publisher: string;
+            edition: string;
+            publishYear: number;
+            departmentId: string;
+            grade: GradeLevel;
+            courseName: string;
+            instructor: string;
+            newBookPrice: number;
+            coverUrl: string;
+          }>;
+          if (draft.isbn) setIsbn(draft.isbn);
+          if (draft.title) setTitle(draft.title);
+          if (draft.author) setAuthor(draft.author);
+          if (draft.publisher) setPublisher(draft.publisher);
+          if (draft.edition) setEdition(draft.edition);
+          if (draft.publishYear) setPublishYear(draft.publishYear);
+          if (draft.departmentId) setDepartmentId(draft.departmentId);
+          if (draft.grade) setGrade(draft.grade);
+          if (draft.courseName) setCourseName(draft.courseName);
+          if (draft.instructor) setInstructor(draft.instructor);
+          if (draft.newBookPrice) setNewBookPrice(draft.newBookPrice);
+          if (draft.coverUrl) setCoverUrl(draft.coverUrl);
+        }
       } catch {
         // ignore draft read errors
       }
+      if (prefillCourse) {
+        setDepartmentId(prefillCourse.departmentId);
+        setGrade(prefillCourse.grade);
+        setCourseName(prefillCourse.courseName);
+        if (prefillCourse.instructor) {
+          setInstructor(prefillCourse.instructor);
+        }
+      }
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [open]);
+  }, [open, prefillCourse]);
 
   // 任一欄位異動時即時寫入草稿
   useEffect(() => {
@@ -249,6 +268,7 @@ export function AddCatalogBookModal({
       grade,
       courseName: courseName.trim(),
       instructor: instructor.trim(),
+      courseIds: prefillCourse ? [prefillCourse.id] : undefined,
       coverUrl: coverUrl.trim() || undefined,
       newBookPrice: Number(newBookPrice) || 600,
     });
@@ -290,6 +310,14 @@ export function AddCatalogBookModal({
         </div>
 
         <form onSubmit={handleSubmit} className="mt-4 space-y-4">
+          {prefillCourse && (
+            <div className="rounded-2xl border border-[#BFE2EE] bg-[#EDF8FB] px-3.5 py-2.5 text-xs text-[#243B4A]">
+              <span className="font-bold text-[#2B7FA3]">課程教材綁定：</span>
+              正在為「<span className="font-bold">{prefillCourse.courseName}</span>」
+              {prefillCourse.instructor ? `（授課教師：${prefillCourse.instructor}）` : ""}
+              新增教材，儲存後將直接顯示於該課程下。
+            </div>
+          )}
           {/* ISBN 掃描／拍照辨識／手動查詢切換 */}
           <div className="space-y-3 rounded-2xl border border-[#DCECEF] bg-[#F7FBFC] p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">

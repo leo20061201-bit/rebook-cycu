@@ -2,10 +2,14 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { BookOpen, GraduationCap, PlusCircle, RotateCcw, Search, X } from "lucide-react";
+import { BookOpen, BookPlus, GraduationCap, PlusCircle, RotateCcw, Search, X } from "lucide-react";
 import { CYCU_COLLEGES, CYCU_DEPARTMENTS } from "@/data/mockCatalog";
 import { CourseItem, INITIAL_COURSES } from "@/data/mockCourses";
 import { useRebook } from "@/context/RebookContext";
+import {
+  AddCatalogBookModal,
+  PrefillCourseInfo,
+} from "@/components/AddCatalogBookModal";
 import { GradeLevel } from "@/types/rebook";
 
 const GRADES: GradeLevel[] = ["大一", "大二", "大三", "大四"];
@@ -17,6 +21,9 @@ export function CourseBrowserSection() {
   const [grade, setGrade] = useState<string>("all");
   const [query, setQuery] = useState("");
   const [activeCourse, setActiveCourse] = useState<CourseItem | null>(null);
+  const [addModalOpen, setAddModalOpen] = useState(false);
+  const [addModalPrefill, setAddModalPrefill] =
+    useState<PrefillCourseInfo | null>(null);
 
   const visibleDepartments = useMemo(() => {
     if (collegeId === "all") return CYCU_DEPARTMENTS;
@@ -102,8 +109,21 @@ export function CourseBrowserSection() {
           </p>
         </div>
 
-        <div className="text-xs font-semibold text-slate-500">
-          目前顯示 <span className="font-black text-[#2B7FA3]">{filteredCourses.length}</span> 門課程
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="text-xs font-semibold text-slate-500">
+            目前顯示 <span className="font-black text-[#2B7FA3]">{filteredCourses.length}</span> 門課程
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setAddModalPrefill(null);
+              setAddModalOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#2B7FA3] px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-[#236A89]"
+          >
+            <BookPlus className="h-4 w-4" />
+            新增課程教材
+          </button>
         </div>
       </div>
 
@@ -339,7 +359,7 @@ export function CourseBrowserSection() {
                         <div className="min-w-0">
                           <p className="truncate font-bold text-slate-900">{book.title}</p>
                           <p className="truncate text-[11px] text-slate-500">
-                            {book.author} · ISBN {book.isbn}
+                            授課：{book.instructor || "待補充"} · {book.author} · ISBN {book.isbn}
                           </p>
                         </div>
                         <span className="shrink-0 rounded-full bg-[#e1e9dd] px-2 py-0.5 text-[11px] font-bold text-[#4c6a47]">
@@ -359,12 +379,28 @@ export function CourseBrowserSection() {
             </div>
 
             <div className="mt-4 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setAddModalPrefill({
+                    id: activeCourse.id,
+                    departmentId: activeCourse.departmentId,
+                    grade: activeCourse.grade,
+                    courseName: activeCourse.courseName,
+                  });
+                  setAddModalOpen(true);
+                }}
+                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#2B7FA3] px-4 py-2.5 text-xs font-bold text-white transition hover:bg-[#236A89]"
+              >
+                <BookPlus className="h-4 w-4" />
+                新增此課程教材（掃描／手動）
+              </button>
               <Link
                 href={`/sell?courseId=${encodeURIComponent(activeCourse.id)}`}
-                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#2B7FA3] px-4 py-2.5 text-xs font-bold text-white transition hover:bg-[#7FA9E8]"
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#2B7FA3] bg-white px-4 py-2.5 text-xs font-bold text-[#2B7FA3] transition hover:bg-[#E8F5F8]"
               >
                 <PlusCircle className="h-4 w-4" />
-                新增此課程教材（前往上架）
+                上架二手書
               </Link>
               <a
                 href="#catalog-wall"
@@ -372,12 +408,21 @@ export function CourseBrowserSection() {
                 className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#DCECEF] bg-white px-4 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
               >
                 <BookOpen className="h-4 w-4" />
-                前往書籍圖鑑牆
+                書籍圖鑑牆
               </a>
             </div>
           </div>
         </div>
       )}
+
+      <AddCatalogBookModal
+        open={addModalOpen}
+        onClose={() => {
+          setAddModalOpen(false);
+          setAddModalPrefill(null);
+        }}
+        prefillCourse={addModalPrefill}
+      />
     </section>
   );
 }

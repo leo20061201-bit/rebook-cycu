@@ -106,6 +106,7 @@ export interface AddCatalogBookInput {
   grade: GradeLevel;
   courseName: string;
   instructor: string;
+  courseIds?: string[];
   coverUrl?: string;
   newBookPrice: number;
 }
@@ -585,6 +586,23 @@ export function RebookProvider({ children }: { children: React.ReactNode }) {
     });
 
     if (existing) {
+      const incomingCourseIds = input.courseIds?.filter(Boolean) ?? [];
+      const existingCourseIds = existing.courseIds ?? [];
+      const missingCourseIds = incomingCourseIds.filter(
+        (id) => !existingCourseIds.includes(id)
+      );
+      if (missingCourseIds.length > 0) {
+        const updatedBook: BookCard = {
+          ...existing,
+          courseIds: [...existingCourseIds, ...missingCourseIds],
+        };
+        setState((prev) => ({
+          ...prev,
+          books: prev.books.map((b) => (b.id === existing.id ? updatedBook : b)),
+        }));
+        pushToast(`已將《${existing.title}》關聯至此課程教材！`);
+        return updatedBook;
+      }
       pushToast(`《${existing.title}》已收錄於圖鑑中！`, "info");
       return existing;
     }
@@ -606,6 +624,7 @@ export function RebookProvider({ children }: { children: React.ReactNode }) {
       grade: input.grade,
       courseName: input.courseName.trim() || "系所課程教材",
       instructor: input.instructor.trim() || "授課教師",
+      courseIds: input.courseIds?.length ? input.courseIds : undefined,
       coverUrl: input.coverUrl?.trim() || undefined,
       coverPalette: {
         bgFrom: "#2B7FA3",
