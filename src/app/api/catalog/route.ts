@@ -22,6 +22,7 @@ export async function GET() {
   if (!supabase) {
     return NextResponse.json({
       source: "local_fallback",
+      reason: "missing_env",
       books: [],
       listings: [],
     });
@@ -33,7 +34,17 @@ export async function GET() {
       .select("*")
       .order("created_at", { ascending: false });
 
-    const { data: listingRows, error: listingsErr } = await supabase
+    if (booksErr || !bookRows) {
+      return NextResponse.json({
+        source: "local_fallback",
+        reason: "books_query_error",
+        detail: booksErr?.message ?? "no_rows",
+        books: [],
+        listings: [],
+      });
+    }
+
+    const { data: listingRows } = await supabase
       .from("listings")
       .select(
         `
@@ -43,14 +54,6 @@ export async function GET() {
       )
       .in("status", ["上架中", "active", "已預約", "reserved"])
       .order("created_at", { ascending: false });
-
-    if (booksErr || listingsErr || !bookRows) {
-      return NextResponse.json({
-        source: "local_fallback",
-        books: [],
-        listings: [],
-      });
-    }
 
     const books: BookCard[] = bookRows.map((b: Record<string, unknown>) => {
       const authorsArr = Array.isArray(b.authors)
@@ -139,9 +142,11 @@ export async function GET() {
       books,
       listings,
     });
-  } catch {
+  } catch (err) {
     return NextResponse.json({
       source: "local_fallback",
+      reason: "exception",
+      detail: err instanceof Error ? err.message : "unknown",
       books: [],
       listings: [],
     });
