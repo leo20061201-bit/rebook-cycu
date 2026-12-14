@@ -75,8 +75,11 @@ export interface GoodItem {
   qty: number;
   status: GoodsStatus;
   sellerId: string;
+  sellerName?: string;
+  sellerDept?: string;
   created: string; // ISO 時間字串
   photos: GoodsPhoto[];
+  imageUrls?: string[];
   place: string[];
   methods: string[];
   u: string; // 使用時間

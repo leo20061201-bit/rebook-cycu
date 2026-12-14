@@ -4,6 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useChat } from "@/context/ChatContext";
+import { useRebook } from "@/context/RebookContext";
+import { AddGoodModal } from "@/components/AddGoodModal";
 import {
   ArrowLeft,
   ChevronLeft,
@@ -14,10 +16,13 @@ import {
   MapPin,
   MessageCircle,
   Package,
+  PackagePlus,
+  Pencil,
   Share2,
   ShieldAlert,
   ShoppingBag,
   Star,
+  Trash2,
   Truck,
   X,
 } from "lucide-react";
@@ -26,9 +31,13 @@ import {
   GOODS_CATEGORIES,
   GoodItem,
   SELLERS,
+  SellerProfile,
   escapeHtml,
   formatGoodsTime,
 } from "@/data/mockGoods";
+
+const GOODS_STORAGE_KEY = "rebook-goods-items-v1";
+const GOODS_FAVS_STORAGE_KEY = "rebook-goods-favs-v1";
 
 /**
  * 解析目前的 hash 路由：
@@ -197,15 +206,24 @@ function GoodListCard({
           "0 1px 2px rgba(35,45,61,.06), 0 8px 24px -12px rgba(35,45,61,.25)",
       }}
     >
-      {/* 商品插圖區 */}
+      {/* 商品插圖或實拍照片區 */}
       <div
-        className="relative aspect-square w-full overflow-hidden rounded-[20px] flex items-center justify-center p-4"
+        className="relative aspect-square w-full overflow-hidden rounded-[20px] flex items-center justify-center"
         style={{ background: good.photos[0]?.bg ?? "var(--primary-light)" }}
       >
-        <div
-          className="flex h-full w-full max-h-[130px] max-w-[130px] items-center justify-center [&_svg]:h-full [&_svg]:w-full transition-transform duration-200 group-hover:scale-105"
-          dangerouslySetInnerHTML={{ __html: catSvg }}
-        />
+        {good.imageUrls?.[0] ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={good.imageUrls[0]}
+            alt={good.title}
+            className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
+          />
+        ) : (
+          <div
+            className="flex h-full w-full max-h-[130px] max-w-[130px] items-center justify-center p-4 [&_svg]:h-full [&_svg]:w-full transition-transform duration-200 group-hover:scale-105"
+            dangerouslySetInnerHTML={{ __html: catSvg }}
+          />
+        )}
         {isSold && (
           <div className="absolute inset-0 flex items-center justify-center bg-slate-900/55 backdrop-blur-[1px]">
             <span className="rounded-full bg-white/90 px-3.5 py-1 text-xs font-extrabold text-slate-900 shadow">
@@ -254,13 +272,20 @@ function GoodListCard({
 export default function GoodsPage() {
   const router = useRouter();
   const { openConversationWithSeller } = useChat();
-  // 頁面記憶體狀態（重新整理後會還原為初始 GOODS）
+  const { profile } = useRebook();
   const [route, setRoute] = useState<HashRoute>({ view: "home" });
   const [goodsList, setGoodsList] = useState<GoodItem[]>(() =>
     GOODS.map((g) => ({ ...g }))
   );
   const [favoriteIds, setFavoriteIds] = useState<string[]>([]);
+  const [storageReady, setStorageReady] = useState(false);
   const [photoIdx, setPhotoIdx] = useState(0);
+
+  // 上架／編輯二手好物彈窗
+  const [addGoodOpen, setAddGoodOpen] = useState(false);
+  const [addGoodDefaultCat, setAddGoodDefaultCat] = useState<string | null>(null);
+  const [editingGood, setEditingGood] = useState<GoodItem | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   // 互動記錄（僅存於頁面記憶體）
   const [applications, setApplications] = useState<
@@ -289,6 +314,64 @@ export default function GoodsPage() {
   const [reportOpen, setReportOpen] = useState(false);
   const [reportReason, setReportReason] = useState("");
   const [reportDetail, setReportDetail] = useState("");
+
+  // 載入已保存的自訂二手好物與收藏清單
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      try {
+        const rawGoods = window.localStorage.getItem(GOODS_STORAGE_KEY);
+        if (rawGoods) {
+          const parsed = JSON.parse(rawGoods) as GoodItem[];
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            setGoodsList(parsed);
+          }
+        }
+        const rawFavs = window.localStorage.getItem(GOODS_FAVS_STORAGE_KEY);
+        if (rawFavs) {
+          const parsedFavs = JSON.parse(rawFavs) as string[];
+          if (Array.isArray(parsedFavs)) {
+            setFavoriteIds(parsedFavs);
+          }
+        }
+      } catch {
+        // ignore storage read errors
+      } finally {
+        setStorageReady(true);
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  // 異動時自動存檔至 localStorage
+  useEffect(() => {
+    if (!storageReady) return;
+    try {
+      window.localStorage.setItem(GOODS_STORAGE_KEY, JSON.stringify(goodsList));
+    } catch {
+      // 若照片過大超出配額，優先保留文字與第一張縮圖
+      try {
+        const slim = goodsList.map((g) => ({
+          ...g,
+          imageUrls: g.imageUrls?.slice(0, 1),
+        }));
+        window.localStorage.setItem(GOODS_STORAGE_KEY, JSON.stringify(slim));
+      } catch {
+        // ignore
+      }
+    }
+  }, [goodsList, storageReady]);
+
+  useEffect(() => {
+    if (!storageReady) return;
+    try {
+      window.localStorage.setItem(
+        GOODS_FAVS_STORAGE_KEY,
+        JSON.stringify(favoriteIds)
+      );
+    } catch {
+      // ignore
+    }
+  }, [favoriteIds, storageReady]);
 
   // 監聽 hash 路由變化
   useEffect(() => {
@@ -335,12 +418,49 @@ export default function GoodsPage() {
         ? categoryMap.get(activeGood.cat) ?? null
         : null;
 
+  const resolveSeller = (sellerId?: string, good?: GoodItem | null): SellerProfile | null => {
+    if (!sellerId) return null;
+    if (SELLERS[sellerId]) return SELLERS[sellerId];
+    const matchedGood = good ?? goodsList.find((g) => g.sellerId === sellerId);
+    const name = matchedGood?.sellerName || profile.nickname || "中原同學";
+    const dept = matchedGood?.sellerDept || profile.studentLabel || "中原大學";
+    return {
+      name,
+      dept,
+      rat: profile.rating || 5.0,
+      n: profile.completedTrades || 0,
+      done: profile.completedTrades || 0,
+      rv: [],
+      tx: [],
+    };
+  };
+
   const activeSeller =
     route.view === "seller"
-      ? SELLERS[route.sellerId] ?? null
+      ? resolveSeller(route.sellerId)
       : activeGood
-        ? SELLERS[activeGood.sellerId] ?? null
+        ? resolveSeller(activeGood.sellerId, activeGood)
         : null;
+
+  const handleSubmitGood = (good: GoodItem, isEdit: boolean) => {
+    setGoodsList((prev) =>
+      isEdit ? prev.map((item) => (item.id === good.id ? good : item)) : [good, ...prev]
+    );
+    showNotice(
+      isEdit
+        ? `已更新「${good.title}」的商品資訊`
+        : `「${good.title}」已成功上架至二手好物！`,
+      "success"
+    );
+    window.location.hash = `#good-${good.id}`;
+  };
+
+  const handleDeleteGood = (good: GoodItem) => {
+    setGoodsList((prev) => prev.filter((item) => item.id !== good.id));
+    setConfirmDeleteId(null);
+    showNotice(`已下架並移除「${good.title}」`, "info");
+    window.location.hash = `#goods-${good.cat}`;
+  };
 
   /* ── 互動 1：收藏切換（不跳回頁首） ── */
   const handleToggleFavorite = (goodId: string) => {
@@ -506,13 +626,18 @@ export default function GoodsPage() {
         <div className="space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <CapsuleBackButton href="/" label="回首頁" />
-            <span
-              className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold"
-              style={{ background: "var(--tip-bg)", color: "var(--tip-text)" }}
+            <button
+              type="button"
+              onClick={() => {
+                setEditingGood(null);
+                setAddGoodDefaultCat(null);
+                setAddGoodOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#2B7FA3] px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-[#1e5bb8] sm:text-sm"
             >
-              <Info className="h-3.5 w-3.5 shrink-0" />
-              示範原型：商品為示範資料，分類圖為插圖（非商品實拍照片）
-            </span>
+              <PackagePlus className="h-4 w-4" />
+              上架二手好物
+            </button>
           </div>
 
           <div className="space-y-1.5">
@@ -523,39 +648,47 @@ export default function GoodsPage() {
               二手好物
             </h1>
             <p className="text-sm" style={{ color: "var(--text-sub)" }}>
-              文具、計算機、宿舍用品與更多校園生活好物，點擊分類查看現貨。
+              文具、計算機、宿舍用品與更多校園生活好物，點擊分類查看現貨或右上角直接上架。
             </p>
           </div>
 
           {/* 三欄網格（手機也維持三欄，縮小圓角、文字與間距） */}
           <div className="grid grid-cols-3 gap-2.5 sm:gap-5">
-            {GOODS_CATEGORIES.map(([id, name, svg]) => (
-              <a
-                key={id}
-                href={`#goods-${id}`}
-                className="group block transition duration-200 hover:-translate-y-[3px]"
-              >
-                <div
-                  className="aspect-square w-full overflow-hidden border p-[14%] flex items-center justify-center rounded-[18px] sm:rounded-[28px] bg-white"
-                  style={{
-                    borderColor: "var(--border)",
-                    boxShadow:
-                      "0 1px 2px rgba(35,45,61,.06), 0 8px 24px -12px rgba(35,45,61,.25)",
-                  }}
+            {GOODS_CATEGORIES.map(([id, name, svg]) => {
+              const catCount = goodsList.filter((g) => g.cat === id).length;
+              return (
+                <a
+                  key={id}
+                  href={`#goods-${id}`}
+                  className="group block transition duration-200 hover:-translate-y-[3px]"
                 >
                   <div
-                    className="flex h-full w-full items-center justify-center [&_svg]:h-full [&_svg]:w-full transition-transform duration-200 group-hover:scale-105"
-                    dangerouslySetInnerHTML={{ __html: svg }}
-                  />
-                </div>
-                <p
-                  className="mt-1.5 text-center text-xs font-bold sm:mt-2.5 sm:text-base"
-                  style={{ color: "var(--text-main)" }}
-                >
-                  {name}
-                </p>
-              </a>
-            ))}
+                    className="relative aspect-square w-full overflow-hidden border p-[14%] flex items-center justify-center rounded-[18px] sm:rounded-[28px] bg-white"
+                    style={{
+                      borderColor: "var(--border)",
+                      boxShadow:
+                        "0 1px 2px rgba(35,45,61,.06), 0 8px 24px -12px rgba(35,45,61,.25)",
+                    }}
+                  >
+                    <div
+                      className="flex h-full w-full items-center justify-center [&_svg]:h-full [&_svg]:w-full transition-transform duration-200 group-hover:scale-105"
+                      dangerouslySetInnerHTML={{ __html: svg }}
+                    />
+                    {catCount > 0 && (
+                      <span className="absolute right-1.5 top-1.5 rounded-full bg-[#E8F5F8] px-1.5 py-0.5 text-[10px] font-extrabold text-[#2B7FA3] sm:right-2.5 sm:top-2.5 sm:px-2">
+                        {catCount} 件
+                      </span>
+                    )}
+                  </div>
+                  <p
+                    className="mt-1.5 text-center text-xs font-bold sm:mt-2.5 sm:text-base"
+                    style={{ color: "var(--text-main)" }}
+                  >
+                    {name}
+                  </p>
+                </a>
+              );
+            })}
           </div>
         </div>
       )}
@@ -567,13 +700,18 @@ export default function GoodsPage() {
         <div className="space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <CapsuleBackButton href="#goods" label="返回二手好物" />
-            <span
-              className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold"
-              style={{ background: "var(--tip-bg)", color: "var(--tip-text)" }}
+            <button
+              type="button"
+              onClick={() => {
+                setEditingGood(null);
+                setAddGoodDefaultCat(activeCategory?.id ?? null);
+                setAddGoodOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#2B7FA3] px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-[#1e5bb8] sm:text-sm"
             >
-              <Info className="h-3.5 w-3.5 shrink-0" />
-              示範原型：分類圖為插圖，資料存於頁面記憶體
-            </span>
+              <PackagePlus className="h-4 w-4" />
+              上架{activeCategory ? activeCategory.name : "二手好物"}
+            </button>
           </div>
 
           {!activeCategory ? (
@@ -615,11 +753,24 @@ export default function GoodsPage() {
                       <p className="mt-1 text-sm" style={{ color: "var(--text-sub)" }}>
                         「{activeCategory.name}」目前還沒有同學上架二手商品，歡迎稍後再來逛逛。
                       </p>
-                      <div className="mt-5">
+                      <div className="mt-5 flex flex-wrap justify-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingGood(null);
+                            setAddGoodDefaultCat(activeCategory.id);
+                            setAddGoodOpen(true);
+                          }}
+                          className="inline-flex items-center justify-center gap-1.5 rounded-xl px-5 py-2.5 text-sm font-bold text-white"
+                          style={{ background: "var(--primary)" }}
+                        >
+                          <PackagePlus className="h-4 w-4" />
+                          成為第一位上架者
+                        </button>
                         <a
                           href="#goods"
-                          className="inline-flex items-center justify-center rounded-xl px-5 py-2.5 text-sm font-bold text-white"
-                          style={{ background: "var(--primary)" }}
+                          className="inline-flex items-center justify-center rounded-xl border px-5 py-2.5 text-sm font-bold"
+                          style={{ borderColor: "var(--border)", color: "var(--text-main)" }}
                         >
                           瀏覽其他分類
                         </a>
@@ -692,7 +843,9 @@ export default function GoodsPage() {
                     {/* 照片區 */}
                     <div className="space-y-3">
                       <div
-                        className="relative aspect-square w-full overflow-hidden border flex items-center justify-center p-8"
+                        className={`relative aspect-square w-full overflow-hidden border flex items-center justify-center ${
+                          activeGood.imageUrls?.[safePhotoIdx] ? "" : "p-8"
+                        }`}
                         style={{
                           borderRadius: "28px",
                           borderColor: "var(--border)",
@@ -701,13 +854,22 @@ export default function GoodsPage() {
                             "0 1px 2px rgba(35,45,61,.06), 0 8px 24px -12px rgba(35,45,61,.25)",
                         }}
                       >
-                        <div
-                          className="flex h-4/5 w-4/5 items-center justify-center [&_svg]:h-full [&_svg]:w-full transition-transform duration-200"
-                          style={{
-                            transform: `scale(${currentPhoto.sc}) rotate(${currentPhoto.rot}deg)`,
-                          }}
-                          dangerouslySetInnerHTML={{ __html: activeCategory.svg }}
-                        />
+                        {activeGood.imageUrls?.[safePhotoIdx] ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={activeGood.imageUrls[safePhotoIdx]}
+                            alt={`${activeGood.title} 照片 ${safePhotoIdx + 1}`}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <div
+                            className="flex h-4/5 w-4/5 items-center justify-center [&_svg]:h-full [&_svg]:w-full transition-transform duration-200"
+                            style={{
+                              transform: `scale(${currentPhoto.sc}) rotate(${currentPhoto.rot}deg)`,
+                            }}
+                            dangerouslySetInnerHTML={{ __html: activeCategory.svg }}
+                          />
+                        )}
 
                         {/* 已售出半透明遮罩 */}
                         {isSold && (
@@ -751,7 +913,8 @@ export default function GoodsPage() {
 
                         {/* 右下角標示 */}
                         <span className="absolute bottom-3 right-3 rounded-full bg-slate-900/65 px-3 py-1 text-[11px] font-semibold text-white backdrop-blur-xs">
-                          第 {safePhotoIdx + 1} 張／共 {activeGood.photos.length} 張・示範圖（非實拍）
+                          第 {safePhotoIdx + 1} 張／共 {activeGood.photos.length} 張・
+                          {activeGood.imageUrls?.[safePhotoIdx] ? "實拍照片" : "分類插圖"}
                         </span>
                       </div>
 
@@ -760,13 +923,16 @@ export default function GoodsPage() {
                         <div className="flex flex-wrap gap-2.5">
                           {activeGood.photos.map((ph, idx) => {
                             const selected = idx === safePhotoIdx;
+                            const realImg = activeGood.imageUrls?.[idx];
                             return (
                               <button
                                 key={idx}
                                 type="button"
                                 onClick={() => setPhotoIdx(idx)}
-                                aria-label={`切換至第 ${idx + 1} 張示範圖`}
-                                className={`h-16 w-16 overflow-hidden rounded-2xl border p-2 transition ${
+                                aria-label={`切換至第 ${idx + 1} 張圖片`}
+                                className={`h-16 w-16 overflow-hidden rounded-2xl border transition ${
+                                  realImg ? "" : "p-2"
+                                } ${
                                   selected
                                     ? "ring-2 ring-[#1e5bb8] border-[#1e5bb8]"
                                     : "opacity-75 hover:opacity-100"
@@ -776,13 +942,22 @@ export default function GoodsPage() {
                                   borderColor: selected ? "var(--primary)" : "var(--border)",
                                 }}
                               >
-                                <div
-                                  className="flex h-full w-full items-center justify-center [&_svg]:h-full [&_svg]:w-full"
-                                  style={{
-                                    transform: `scale(${ph.sc}) rotate(${ph.rot}deg)`,
-                                  }}
-                                  dangerouslySetInnerHTML={{ __html: activeCategory.svg }}
-                                />
+                                {realImg ? (
+                                  // eslint-disable-next-line @next/next/no-img-element
+                                  <img
+                                    src={realImg}
+                                    alt={`縮圖 ${idx + 1}`}
+                                    className="h-full w-full object-cover"
+                                  />
+                                ) : (
+                                  <div
+                                    className="flex h-full w-full items-center justify-center [&_svg]:h-full [&_svg]:w-full"
+                                    style={{
+                                      transform: `scale(${ph.sc}) rotate(${ph.rot}deg)`,
+                                    }}
+                                    dangerouslySetInnerHTML={{ __html: activeCategory.svg }}
+                                  />
+                                )}
                               </button>
                             );
                           })}
@@ -1009,6 +1184,57 @@ export default function GoodsPage() {
                           <Flag className="h-3.5 w-3.5" />
                           檢舉
                         </button>
+
+                        {activeGood.id.startsWith("good-custom-") && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingGood(activeGood);
+                                setAddGoodDefaultCat(activeGood.cat);
+                                setAddGoodOpen(true);
+                              }}
+                              className="inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-bold transition hover:border-[#2B7FA3] hover:text-[#2B7FA3]"
+                              style={{
+                                background: "var(--card)",
+                                borderColor: "var(--border)",
+                                color: "var(--text-main)",
+                              }}
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                              編輯商品
+                            </button>
+
+                            {confirmDeleteId === activeGood.id ? (
+                              <div className="inline-flex items-center gap-1.5 rounded-full border border-rose-300 bg-rose-50 px-3 py-1 text-xs">
+                                <span className="font-bold text-rose-800">確定刪除？</span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteGood(activeGood)}
+                                  className="rounded-full bg-rose-600 px-2.5 py-0.5 text-[11px] font-bold text-white"
+                                >
+                                  確認
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteId(null)}
+                                  className="rounded-full bg-white px-2 py-0.5 text-[11px] font-bold text-slate-600"
+                                >
+                                  取消
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(activeGood.id)}
+                                className="inline-flex items-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-3.5 py-1.5 text-xs font-bold text-rose-700 transition hover:bg-rose-100"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                                刪除商品
+                              </button>
+                            )}
+                          </>
+                        )}
                       </div>
 
                       {/* 已記錄的聯絡訊息或檢舉提示（記憶體回饋） */}
@@ -1645,6 +1871,20 @@ export default function GoodsPage() {
           </form>
         </div>
       )}
+      <AddGoodModal
+        open={addGoodOpen}
+        onClose={() => {
+          setAddGoodOpen(false);
+          setEditingGood(null);
+        }}
+        defaultCategoryId={addGoodDefaultCat}
+        editingGood={editingGood}
+        sellerId={profile.id}
+        sellerName={profile.nickname}
+        sellerDept={profile.studentLabel}
+        onSubmitGood={handleSubmitGood}
+        onNotify={showNotice}
+      />
     </div>
   );
 }
