@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   Camera,
   ClipboardList,
+  Gift,
   GraduationCap,
   Home,
   Leaf,
@@ -161,6 +162,20 @@ export function Navbar() {
 
           {/* ── Right actions ── */}
           <div className="flex items-center gap-1.5 lg:gap-2 shrink-0">
+            {/* 捐書區（暖珊瑚） */}
+            <Link
+              href="/donate"
+              className="inline-flex items-center gap-1 rounded-full border px-2.5 lg:px-3 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-all sm:text-sm"
+              style={
+                pathname.startsWith("/donate")
+                  ? { background: "#d96b52", color: "#fff", borderColor: "#d96b52" }
+                  : { background: "#fff1ed", color: "#c24d34", borderColor: "#f7c7bc" }
+              }
+            >
+              <Gift className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+              <span className="whitespace-nowrap sm:hidden">捐書</span>
+              <span className="hidden whitespace-nowrap sm:inline">捐書區</span>
+            </Link>
             {/* 永續（綠色） */}
             <Link
               href="/sustainability"

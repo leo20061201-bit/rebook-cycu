@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Link from "next/link";
 import {
   BarChart3,
   BookCopy,
@@ -265,6 +266,22 @@ export default function SustainabilityPage() {
         <p className="mt-1.5 max-w-3xl text-sm text-sky-50">
           本頁將「目前平台真實流通紀錄（架上 {liveActiveListingsCount} 筆刊登、{liveMatchedCount} 筆媒合、{books.length} 筆書目）」與「生命週期減碳係數模型」透明拆解，避免無依據的虛構數字；可隨時切換僅查看真實資料或調整教科書規格係數。
         </p>
+
+        <div className="mt-4 flex flex-wrap gap-2.5">
+          <Link
+            href="/donate"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-white px-4 py-2 text-xs font-extrabold text-[#25759B] shadow-xs transition hover:bg-sky-50"
+          >
+            <Gift className="h-4 w-4" />
+            前往愛心捐書區（目前 {liveDonatedCount} 本免費贈書）
+          </Link>
+          <Link
+            href="/sell?mode=donate"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-white/35 bg-white/10 px-4 py-2 text-xs font-bold text-white transition hover:bg-white/20"
+          >
+            我要免費捐出課本 →
+          </Link>
+        </div>
       </section>
 
       {/* 排放係數情境與生命週期階段拆解 */}

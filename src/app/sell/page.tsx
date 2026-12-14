@@ -10,6 +10,7 @@ import {
   BookOpen,
   Camera,
   CheckCircle2,
+  Gift,
   GraduationCap,
   ImagePlus,
   Keyboard,
@@ -81,9 +82,11 @@ const STEPS = [
 function SellPageWizard({
   prefilledBook,
   prefilledCourseId,
+  initialMode,
 }: {
   prefilledBook?: BookCard;
   prefilledCourseId?: string;
+  initialMode?: ListingMode;
 }) {
   const { books, createListingWithBook, pushToast } = useRebook();
   const allCourses = useMemo(() => getAllCourseOptions(), []);
@@ -154,9 +157,13 @@ function SellPageWizard({
   );
 
   // Step 3: 個別上架資訊（Listing）
-  const [mode, setMode] = useState<ListingMode>("出售");
+  const [mode, setMode] = useState<ListingMode>(initialMode ?? "出售");
   const [price, setPrice] = useState<number>(
-    prefilledBook ? Math.round(prefilledBook.newBookPrice * 0.45) : 320
+    initialMode === "免費捐贈"
+      ? 0
+      : prefilledBook
+        ? Math.round(prefilledBook.newBookPrice * 0.45)
+        : 320
   );
   const [condition, setCondition] = useState<BookCondition>("近全新");
   const [notesLevel, setNotesLevel] = useState<NotesLevel>("少量重點畫線");
@@ -1643,6 +1650,15 @@ function SellPageWizard({
           </p>
 
           <div className="mt-6 flex flex-wrap justify-center gap-3">
+            {mode === "免費捐贈" && (
+              <Link
+                href="/donate"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#2e9d62] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#248250]"
+              >
+                <Gift className="h-4 w-4" />
+                前往愛心捐書區查看
+              </Link>
+            )}
             <Link
               href={`/books/${publishedInfo.bookId}`}
               className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-5 py-2.5 text-xs font-bold text-white hover:bg-teal-800"
@@ -1676,15 +1692,19 @@ function SellPageInner() {
   const { books } = useRebook();
   const bookIdParam = searchParams.get("bookId");
   const courseIdParam = searchParams.get("courseId") ?? undefined;
+  const modeParam = searchParams.get("mode");
+  const initialMode: ListingMode | undefined =
+    modeParam === "donate" ? "免費捐贈" : undefined;
   const prefilledBook = bookIdParam
     ? books.find((b) => b.id === bookIdParam)
     : undefined;
 
   return (
     <SellPageWizard
-      key={`${prefilledBook?.id ?? "new"}-${courseIdParam ?? "none"}`}
+      key={`${prefilledBook?.id ?? "new"}-${courseIdParam ?? "none"}-${initialMode ?? "sell"}`}
       prefilledBook={prefilledBook}
       prefilledCourseId={courseIdParam}
+      initialMode={initialMode}
     />
   );
 }
