@@ -126,6 +126,7 @@ function SellPageWizard({
   );
   const [marketLowestPrice, setMarketLowestPrice] = useState<number | null>(null);
   const [marketLowestStore, setMarketLowestStore] = useState<string | null>(null);
+  const [marketAveragePrice, setMarketAveragePrice] = useState<number | null>(null);
   const [priceManuallyEdited, setPriceManuallyEdited] = useState(false);
 
   // Step 2: 系所與多課程歸類
@@ -227,6 +228,10 @@ function SellPageWizard({
               : 0.4;
       setPrice(Math.round(lowest * ratio));
     }
+  };
+
+  const handleAveragePriceFound = (avgPrice: number) => {
+    setMarketAveragePrice(avgPrice);
   };
 
   const applyConditionSuggestion = (suggestion?: AiConditionSuggestion) => {
@@ -1151,6 +1156,7 @@ function SellPageWizard({
             author={author}
             referenceListPrice={newBookPrice}
             onLowestPriceFound={handleLowestPriceFound}
+            onAveragePriceFound={handleAveragePriceFound}
           />
 
           {/* 中原大學「系所 / 課程」智慧歸類 */}
@@ -1280,6 +1286,7 @@ function SellPageWizard({
                       {marketLowestPrice
                         ? `市面最低新書價：${marketLowestStore ?? "通路"} NT$ ${marketLowestPrice}`
                         : `參考新書原價：NT$ ${newBookPrice || 680}`}
+                      {marketAveragePrice ? ` · 市場均價 NT$ ${marketAveragePrice}` : ""}
                     </span>
                     {(marketLowestPrice ?? newBookPrice) > price && price > 0 && (
                       <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 font-extrabold text-emerald-700">
@@ -1299,6 +1306,7 @@ function SellPageWizard({
             author={author}
             referenceListPrice={newBookPrice}
             onLowestPriceFound={handleLowestPriceFound}
+            onAveragePriceFound={handleAveragePriceFound}
             compact
           />
 

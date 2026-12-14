@@ -217,14 +217,7 @@ function parseTenlongProductHtml(
 
 async function queryTaiwanBookstores(isbn13: string): Promise<BookLookupResponse["book"] | null> {
   const candidates: Array<() => Promise<BookLookupResponse["book"] | null>> = [
-    // 1. 天瓏網路書店商品直達頁（含完整 JSON-LD 書目資料，無 Cloudflare 阻擋）
-    async () => {
-      const url = `https://www.tenlong.com.tw/products/${encodeURIComponent(isbn13)}`;
-      const res = await fetch(url, { headers: TW_BROWSER_HEADERS, signal: AbortSignal.timeout(4500) });
-      if (!res.ok) return null;
-      return parseTenlongProductHtml(await res.text(), isbn13);
-    },
-    // 2. 天瓏網路書店搜尋備援（找到商品 slug 後抓商品頁完整 JSON-LD）
+    // 1. 天瓏網路書店搜尋頁（禁止直接猜測 /products/${isbn13} 網址，先搜尋取得真實商品路徑再抓 JSON-LD）
     async () => {
       const url = `https://www.tenlong.com.tw/search?keyword=${encodeURIComponent(isbn13)}`;
       const res = await fetch(url, { headers: TW_BROWSER_HEADERS, signal: AbortSignal.timeout(4500) });
@@ -308,9 +301,9 @@ async function queryTaiwanBookstores(isbn13: string): Promise<BookLookupResponse
         coverUrl: toHttpsUrl(imgMatch?.[1]),
       };
     },
-    // 5. 三民網路書店搜尋頁（精準擷取 <div class="Title "> 主搜尋結果區塊，避開側邊欄推薦）
+    // 4. 三民網路書店搜尋頁（精準擷取 <div class="Title "> 主搜尋結果區塊，避開側邊欄推薦）
     async () => {
-      const url = `https://www.sanmin.com.tw/search/index?ct=K&qu=${encodeURIComponent(isbn13)}`;
+      const url = `https://www.sanmin.com.tw/search/index/?ct=K&qu=${encodeURIComponent(isbn13)}`;
       const res = await fetch(url, {
         headers: TW_BROWSER_HEADERS,
         cache: "no-store",
@@ -319,7 +312,7 @@ async function queryTaiwanBookstores(isbn13: string): Promise<BookLookupResponse
       if (!res.ok) return null;
       const html = await res.text();
       const cardMatch = html.match(
-        /<div class=["']Title\s*["']>\s*<a[^>]+href=["'](\/product\/index\/[^"']+)["'][^>]*>([\s\S]{0,1400})/i
+        /<div class=["']Title\s*["']>\s*<a[^>]+href=["']((?:https?:\/\/www\.sanmin\.com\.tw)?\/product\/index\/\d+[^"']*)["'][^>]*>([\s\S]{0,1400})/i
       );
       if (!cardMatch) return null;
       const block = cardMatch[2];

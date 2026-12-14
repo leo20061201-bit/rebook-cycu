@@ -12,7 +12,6 @@ import {
   Pencil,
   Sparkles,
   Star,
-  Store,
   Trash2,
   X,
 } from "lucide-react";
@@ -25,6 +24,7 @@ import {
 } from "@/lib/isbn";
 import { AddCatalogBookModal } from "@/components/AddCatalogBookModal";
 import { BookCoverArt } from "@/components/BookCoverArt";
+import { BookstorePriceCompare } from "@/components/BookstorePriceCompare";
 import { BookingModal } from "@/components/BookingModal";
 import {
   SellerRatingModal,
@@ -58,21 +58,6 @@ export function BookQuickModal({
   const bookListings = listings.filter(
     (l) => l.bookId === liveBook.id && l.isAvailable
   );
-
-  const bookstoreLinks = [
-    {
-      name: "博客來比價",
-      url: `https://search.books.com.tw/search/query/key/${encodeURIComponent(book.isbn)}/cat/all`,
-    },
-    {
-      name: "誠品線上",
-      url: `https://www.eslite.com/Search?keyword=${encodeURIComponent(book.isbn)}`,
-    },
-    {
-      name: "天瓏網路書店",
-      url: `https://www.tenlong.com.tw/search?keyword=${encodeURIComponent(book.title)}`,
-    },
-  ];
 
   return (
     <>
@@ -249,30 +234,15 @@ export function BookQuickModal({
               </a>
             </div>
 
-            <div className="rounded-2xl border border-slate-200 bg-white p-4">
-              <div className="flex items-center justify-between">
-                <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-slate-800">
-                  <Store className="h-4 w-4 text-amber-600" />
-                  新書參考價與外部書店比價
-                </span>
-                <span className="text-sm font-extrabold text-slate-900">
-                  約 NT$ {book.newBookPrice}
-                </span>
-              </div>
-              <div className="mt-2.5 flex flex-wrap gap-2">
-                {bookstoreLinks.map((site) => (
-                  <a
-                    key={site.name}
-                    href={site.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 transition hover:border-[#2B7FA3]/40 hover:text-[#2B7FA3]"
-                  >
-                    {site.name}
-                    <ExternalLink className="h-3 w-3" />
-                  </a>
-                ))}
-              </div>
+            <div className="sm:col-span-2">
+              <BookstorePriceCompare
+                isbn={liveBook.isbn}
+                title={liveBook.title}
+                edition={liveBook.edition}
+                author={liveBook.author}
+                referenceListPrice={liveBook.newBookPrice}
+                compact
+              />
             </div>
           </div>
 

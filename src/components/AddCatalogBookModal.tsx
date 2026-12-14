@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { CYCU_DEPARTMENTS } from "@/data/mockCatalog";
 import { useRebook } from "@/context/RebookContext";
+import { BookstorePriceCompare } from "@/components/BookstorePriceCompare";
 import {
   CoverCandidate,
   CoverPhotoRecognizer,
@@ -200,6 +201,7 @@ export function AddCatalogBookModal({
         pricesRes.status === "fulfilled" && pricesRes.value.ok
           ? ((await pricesRes.value.json()) as {
               lowestPrice?: number | null;
+              summary?: { averagePrice?: number | null } | null;
               googleReference?: { listPriceTwd?: number | null } | null;
               items?: Array<{
                 price?: number | null;
@@ -214,6 +216,7 @@ export function AddCatalogBookModal({
           (i) => i.listPrice && i.editionMatch !== "possible_mismatch"
         )?.listPrice ??
         priceData?.googleReference?.listPriceTwd ??
+        priceData?.summary?.averagePrice ??
         priceData?.lowestPrice ??
         null;
 
@@ -678,6 +681,22 @@ export function AddCatalogBookModal({
               </div>
             </div>
           </div>
+
+          {(isbn.trim().length >= 10 || title.trim().length >= 2) && (
+            <BookstorePriceCompare
+              isbn={isbn}
+              title={title}
+              edition={edition}
+              author={author}
+              referenceListPrice={Number(newBookPrice) || undefined}
+              onAveragePriceFound={(avg) => {
+                if (!newBookPrice || newBookPrice === "600") {
+                  setNewBookPrice(String(avg));
+                }
+              }}
+              compact
+            />
+          )}
 
           <div className="flex items-center justify-end gap-2 border-t border-[#DCECEF] pt-4">
             <button
