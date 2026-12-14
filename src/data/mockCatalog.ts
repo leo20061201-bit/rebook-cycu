@@ -9,6 +9,7 @@ import {
 } from "@/types/rebook";
 
 export const CYCU_COLLEGES: College[] = [
+  { id: "general",     name: "全校共同／跨系通用",     shortName: "跨系通用",     accentColor: "#2B7FA3" },
   { id: "science",     name: "理學院",               shortName: "理學院",       accentColor: "#9B8CE8" },
   { id: "engineering", name: "工學院",               shortName: "工學院",       accentColor: "#7FA9E8" },
   { id: "business",    name: "商學院",               shortName: "商學院",       accentColor: "#72C7B5" },
@@ -21,6 +22,9 @@ export const CYCU_COLLEGES: College[] = [
 ];
 
 export const CYCU_DEPARTMENTS: Department[] = [
+  // ── 全校共同／跨系通用 ──────────────────────────────────────────
+  { id: "common",    collegeId: "general",     name: "跨系通用（全校共同必修／通識）", shortName: "跨系通用" },
+
   // ── 理學院 ──────────────────────────────────────────
   { id: "math",      collegeId: "science",     name: "應用數學系",               shortName: "應用數學" },
   { id: "phys-p",    collegeId: "science",     name: "物理學系物理組",           shortName: "物理組" },
