@@ -315,14 +315,37 @@ export default function GoodsPage() {
   const [reportReason, setReportReason] = useState("");
   const [reportDetail, setReportDetail] = useState("");
 
-  // 載入已保存的自訂二手好物與收藏清單
+  const persistGoodsToLocalStorage = (list: GoodItem[]) => {
+    try {
+      window.localStorage.setItem(GOODS_STORAGE_KEY, JSON.stringify(list));
+    } catch {
+      try {
+        const slim = list.map((g, idx) => ({
+          ...g,
+          imageUrls: idx === 0 ? g.imageUrls?.slice(0, 1) : undefined,
+        }));
+        window.localStorage.setItem(GOODS_STORAGE_KEY, JSON.stringify(slim));
+      } catch {
+        try {
+          const textOnly = list.map((g) => ({ ...g, imageUrls: undefined }));
+          window.localStorage.setItem(GOODS_STORAGE_KEY, JSON.stringify(textOnly));
+        } catch {
+          // ignore
+        }
+      }
+    }
+  };
+
+  // 載入已保存的自訂二手好物與收藏清單，並同步 Supabase 雲端商品
   useEffect(() => {
     const timer = window.setTimeout(() => {
+      let localList: GoodItem[] = GOODS.map((g) => ({ ...g }));
       try {
         const rawGoods = window.localStorage.getItem(GOODS_STORAGE_KEY);
         if (rawGoods) {
           const parsed = JSON.parse(rawGoods) as GoodItem[];
           if (Array.isArray(parsed) && parsed.length > 0) {
+            localList = parsed;
             setGoodsList(parsed);
           }
         }
@@ -338,6 +361,33 @@ export default function GoodsPage() {
       } finally {
         setStorageReady(true);
       }
+
+      fetch("/api/goods", { cache: "no-store" })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: { source?: string; goods?: GoodItem[] } | null) => {
+          if (data?.source !== "supabase") return;
+          const remoteGoods = data.goods ?? [];
+          const remoteIds = new Set(remoteGoods.map((g) => g.id));
+          const localOnlyCustom = localList.filter(
+            (g) => g.id.startsWith("good-custom-") && !remoteIds.has(g.id)
+          );
+          for (const item of localOnlyCustom) {
+            void fetch("/api/goods", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(item),
+            }).catch(() => {});
+          }
+          const seedMap = new Set(GOODS.map((g) => g.id));
+          const mergedCustom = [...localOnlyCustom, ...remoteGoods];
+          const mergedSeed = GOODS.filter(
+            (g) => !mergedCustom.some((c) => c.id === g.id)
+          ).map((g) => localList.find((l) => l.id === g.id && seedMap.has(l.id)) ?? g);
+          const next = [...mergedCustom, ...mergedSeed];
+          setGoodsList(next);
+          persistGoodsToLocalStorage(next);
+        })
+        .catch(() => null);
     }, 0);
     return () => window.clearTimeout(timer);
   }, []);
@@ -345,20 +395,7 @@ export default function GoodsPage() {
   // 異動時自動存檔至 localStorage
   useEffect(() => {
     if (!storageReady) return;
-    try {
-      window.localStorage.setItem(GOODS_STORAGE_KEY, JSON.stringify(goodsList));
-    } catch {
-      // 若照片過大超出配額，優先保留文字與第一張縮圖
-      try {
-        const slim = goodsList.map((g) => ({
-          ...g,
-          imageUrls: g.imageUrls?.slice(0, 1),
-        }));
-        window.localStorage.setItem(GOODS_STORAGE_KEY, JSON.stringify(slim));
-      } catch {
-        // ignore
-      }
-    }
+    persistGoodsToLocalStorage(goodsList);
   }, [goodsList, storageReady]);
 
   useEffect(() => {
@@ -442,21 +479,56 @@ export default function GoodsPage() {
         ? resolveSeller(activeGood.sellerId, activeGood)
         : null;
 
-  const handleSubmitGood = (good: GoodItem, isEdit: boolean) => {
-    setGoodsList((prev) =>
-      isEdit ? prev.map((item) => (item.id === good.id ? good : item)) : [good, ...prev]
-    );
+  const handleSubmitGood = async (good: GoodItem, isEdit: boolean) => {
+    setGoodsList((prev) => {
+      const next = isEdit
+        ? prev.map((item) => (item.id === good.id ? good : item))
+        : [good, ...prev];
+      persistGoodsToLocalStorage(next);
+      return next;
+    });
+    window.location.hash = `#good-${good.id}`;
+
+    try {
+      const res = await fetch("/api/goods", {
+        method: isEdit ? "PATCH" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(good),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        persisted?: boolean;
+        error?: string;
+      } | null;
+      if (data?.persisted) {
+        showNotice(
+          isEdit
+            ? `已更新「${good.title}」並同步至雲端！`
+            : `「${good.title}」已上架並同步存檔至雲端！`,
+          "success"
+        );
+        return;
+      }
+    } catch {
+      // fall through to local save notice
+    }
+
     showNotice(
       isEdit
-        ? `已更新「${good.title}」的商品資訊`
-        : `「${good.title}」已成功上架至二手好物！`,
+        ? `已更新「${good.title}」（已保存於本機裝置）`
+        : `「${good.title}」已上架並保存於本機裝置！`,
       "success"
     );
-    window.location.hash = `#good-${good.id}`;
   };
 
   const handleDeleteGood = (good: GoodItem) => {
-    setGoodsList((prev) => prev.filter((item) => item.id !== good.id));
+    setGoodsList((prev) => {
+      const next = prev.filter((item) => item.id !== good.id);
+      persistGoodsToLocalStorage(next);
+      return next;
+    });
+    void fetch(`/api/goods?id=${encodeURIComponent(good.id)}`, {
+      method: "DELETE",
+    }).catch(() => {});
     setConfirmDeleteId(null);
     showNotice(`已下架並移除「${good.title}」`, "info");
     window.location.hash = `#goods-${good.cat}`;
