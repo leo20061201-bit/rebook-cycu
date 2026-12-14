@@ -219,3 +219,129 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ persisted: false }, { status: 500 });
   }
 }
+
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export async function PATCH(req: NextRequest) {
+  const supabase = getServerSupabase();
+  if (!supabase) {
+    return NextResponse.json({ persisted: false, source: "local_only" });
+  }
+
+  try {
+    const body = (await req.json()) as {
+      id?: string;
+      catalogCode?: string;
+      updates?: Partial<BookCard>;
+    };
+    const updates = body.updates;
+    if (!updates) {
+      return NextResponse.json({ error: "缺少更新內容" }, { status: 400 });
+    }
+
+    const patchPayload: Record<string, unknown> = {
+      updated_at: new Date().toISOString(),
+    };
+    if (updates.title !== undefined) patchPayload.title = updates.title.trim();
+    if (updates.author !== undefined) {
+      patchPayload.authors = updates.author
+        .split("/")
+        .map((a) => a.trim())
+        .filter(Boolean);
+    }
+    if (updates.isbn !== undefined) {
+      const cleanIsbn13 = updates.isbn.replace(/[^0-9]/g, "");
+      patchPayload.isbn_13 = cleanIsbn13.length === 13 ? cleanIsbn13 : null;
+    }
+    if (updates.publisher !== undefined) {
+      patchPayload.publisher = updates.publisher.trim();
+    }
+    if (updates.edition !== undefined) {
+      patchPayload.edition = updates.edition.trim() || "第 1 版";
+    }
+    if (updates.publishYear !== undefined) {
+      patchPayload.publish_year = updates.publishYear;
+    }
+    if (updates.departmentId !== undefined) {
+      patchPayload.department_id = updates.departmentId;
+    }
+    if (updates.grade !== undefined) {
+      patchPayload.grade = updates.grade;
+    }
+    if (updates.courseName !== undefined) {
+      patchPayload.course_name = updates.courseName.trim();
+    }
+    if (updates.instructor !== undefined) {
+      patchPayload.instructor = updates.instructor.trim();
+    }
+    if (updates.coverUrl !== undefined) {
+      patchPayload.cover_url = updates.coverUrl || null;
+    }
+    if (updates.newBookPrice !== undefined) {
+      patchPayload.list_price = updates.newBookPrice;
+    }
+
+    let query = supabase.from("books").update(patchPayload);
+    if (body.id && UUID_REGEX.test(body.id)) {
+      query = query.eq("id", body.id);
+    } else if (body.catalogCode) {
+      query = query.eq("course_code", body.catalogCode);
+    } else {
+      return NextResponse.json({ error: "缺少書籍識別碼" }, { status: 400 });
+    }
+
+    const { error } = await query;
+    if (error) {
+      return NextResponse.json({ persisted: false, error: error.message });
+    }
+    return NextResponse.json({ persisted: true, source: "supabase" });
+  } catch {
+    return NextResponse.json({ persisted: false }, { status: 500 });
+  }
+}
+
+export async function DELETE(req: NextRequest) {
+  const supabase = getServerSupabase();
+  if (!supabase) {
+    return NextResponse.json({ persisted: false, source: "local_only" });
+  }
+
+  try {
+    const idParam = req.nextUrl.searchParams.get("id")?.trim();
+    const codeParam = req.nextUrl.searchParams.get("catalogCode")?.trim();
+
+    let targetId = idParam && UUID_REGEX.test(idParam) ? idParam : null;
+    if (!targetId && codeParam) {
+      const { data: found } = await supabase
+        .from("books")
+        .select("id")
+        .eq("course_code", codeParam)
+        .maybeSingle();
+      if (found?.id) {
+        targetId = String(found.id);
+      }
+    }
+
+    if (!targetId) {
+      return NextResponse.json({
+        persisted: true,
+        source: "supabase",
+        note: "not_in_remote",
+      });
+    }
+
+    // 先清除或檢查關聯上架紀錄（若 books 有 ON DELETE CASCADE 則會一併處理）
+    const { error } = await supabase.from("books").delete().eq("id", targetId);
+    if (error) {
+      return NextResponse.json(
+        { persisted: false, error: error.message },
+        { status: 400 }
+      );
+    }
+
+    return NextResponse.json({ persisted: true, source: "supabase" });
+  } catch {
+    return NextResponse.json({ persisted: false }, { status: 500 });
+  }
+}

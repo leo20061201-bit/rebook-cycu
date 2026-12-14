@@ -9,9 +9,11 @@ import {
   ExternalLink,
   Library,
   MapPin,
+  Pencil,
   Sparkles,
   Star,
   Store,
+  Trash2,
   X,
 } from "lucide-react";
 import { BookCard, BookListing } from "@/types/rebook";
@@ -21,6 +23,7 @@ import {
   getCycuLibrarySearchUrl,
   getLibrarySearchQuery,
 } from "@/lib/isbn";
+import { AddCatalogBookModal } from "@/components/AddCatalogBookModal";
 import { BookCoverArt } from "@/components/BookCoverArt";
 import { BookingModal } from "@/components/BookingModal";
 import {
@@ -39,17 +42,21 @@ export function BookQuickModal({
   onClose,
   onRequestWishlist,
 }: BookQuickModalProps) {
-  const { listings, collectionIds, toggleCollect, pushToast } = useRebook();
+  const { books, listings, collectionIds, toggleCollect, deleteCatalogBook, pushToast } =
+    useRebook();
   const [selectedListing, setSelectedListing] = useState<BookListing | null>(null);
   const [inspectSeller, setInspectSeller] = useState<SellerSummary | null>(null);
+  const [editOpen, setEditOpen] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   if (!book) return null;
 
-  const isCollected = collectionIds.includes(book.id);
-  const dept = CYCU_DEPARTMENTS.find((d) => d.id === book.departmentId);
-  const college = CYCU_COLLEGES.find((c) => c.id === book.collegeId);
+  const liveBook = books.find((b) => b.id === book.id) ?? book;
+  const isCollected = collectionIds.includes(liveBook.id);
+  const dept = CYCU_DEPARTMENTS.find((d) => d.id === liveBook.departmentId);
+  const college = CYCU_COLLEGES.find((c) => c.id === liveBook.collegeId);
   const bookListings = listings.filter(
-    (l) => l.bookId === book.id && l.isAvailable
+    (l) => l.bookId === liveBook.id && l.isAvailable
   );
 
   const bookstoreLinks = [
@@ -155,13 +162,55 @@ export function BookQuickModal({
                 </button>
 
                 <Link
-                  href={`/books/${book.id}`}
+                  href={`/books/${liveBook.id}`}
                   onClick={onClose}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-[#2B7FA3] px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-[#47A1BE]"
                 >
                   <BookOpen className="h-4 w-4" />
                   開啟書籍詳細頁與預約面交
                 </Link>
+
+                <button
+                  type="button"
+                  onClick={() => setEditOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCECEF] bg-white px-3.5 py-2 text-xs font-bold text-[#243B4A] transition hover:border-[#2B7FA3] hover:text-[#2B7FA3]"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                  編輯圖鑑
+                </button>
+
+                {!confirmDelete ? (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDelete(true)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-bold text-rose-700 transition hover:bg-rose-100"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    刪除課本
+                  </button>
+                ) : (
+                  <div className="inline-flex items-center gap-1.5 rounded-xl border border-rose-300 bg-rose-50 px-2.5 py-1.5 text-xs">
+                    <span className="font-bold text-rose-800">確定刪除？</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        deleteCatalogBook(liveBook.id);
+                        setConfirmDelete(false);
+                        onClose();
+                      }}
+                      className="rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-rose-700"
+                    >
+                      確認
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDelete(false)}
+                      className="rounded-lg bg-white px-2 py-1 text-[11px] font-bold text-slate-600 hover:bg-slate-100"
+                    >
+                      取消
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -368,6 +417,12 @@ export function BookQuickModal({
       <SellerRatingModal
         seller={inspectSeller}
         onClose={() => setInspectSeller(null)}
+      />
+
+      <AddCatalogBookModal
+        open={editOpen}
+        onClose={() => setEditOpen(false)}
+        editingBook={liveBook}
       />
     </>
   );

@@ -131,6 +131,11 @@ interface RebookContextValue extends RebookState {
     matchedWishCount: number;
   };
   addCatalogBook: (input: AddCatalogBookInput) => BookCard;
+  updateCatalogBook: (
+    bookId: string,
+    updates: Partial<AddCatalogBookInput>
+  ) => BookCard | null;
+  deleteCatalogBook: (bookId: string) => boolean;
   removeListing: (listingId: string) => void;
   addWishlistItem: (input: CreateWishlistInput) => WishlistItem;
   removeWishlistItem: (id: string) => void;
@@ -690,6 +695,101 @@ export function RebookProvider({ children }: { children: React.ReactNode }) {
     return book;
   };
 
+  const updateCatalogBook = (
+    bookId: string,
+    updates: Partial<AddCatalogBookInput>
+  ): BookCard | null => {
+    const existing = state.books.find((b) => b.id === bookId);
+    if (!existing) return null;
+
+    const norm = updates.isbn !== undefined ? normalizeIsbn(updates.isbn) : null;
+    const nextIsbn =
+      updates.isbn !== undefined
+        ? norm?.isbn13 ?? updates.isbn.replace(/[^0-9Xx]/g, "")
+        : existing.isbn;
+
+    const updated: BookCard = {
+      ...existing,
+      title: updates.title !== undefined ? updates.title.trim() : existing.title,
+      author:
+        updates.author !== undefined
+          ? updates.author.trim() || "未標註作者"
+          : existing.author,
+      isbn: nextIsbn,
+      isbn10: norm?.isbn10 ?? existing.isbn10,
+      publisher:
+        updates.publisher !== undefined
+          ? updates.publisher.trim() || "未標註出版社"
+          : existing.publisher,
+      edition:
+        updates.edition !== undefined
+          ? updates.edition.trim() || "第 1 版"
+          : existing.edition,
+      publishYear: updates.publishYear ?? existing.publishYear,
+      collegeId: updates.collegeId ?? existing.collegeId,
+      departmentId: updates.departmentId ?? existing.departmentId,
+      grade: updates.grade ?? existing.grade,
+      courseName:
+        updates.courseName !== undefined
+          ? updates.courseName.trim() || "系所課程教材"
+          : existing.courseName,
+      instructor:
+        updates.instructor !== undefined
+          ? updates.instructor.trim() || "授課教師"
+          : existing.instructor,
+      courseIds: updates.courseIds ?? existing.courseIds,
+      coverUrl:
+        updates.coverUrl !== undefined
+          ? updates.coverUrl.trim() || undefined
+          : existing.coverUrl,
+      newBookPrice:
+        updates.newBookPrice !== undefined
+          ? Math.max(100, updates.newBookPrice || 600)
+          : existing.newBookPrice,
+    };
+
+    setState((prev) => ({
+      ...prev,
+      books: prev.books.map((b) => (b.id === bookId ? updated : b)),
+    }));
+
+    void fetch("/api/catalog", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: existing.id,
+        catalogCode: existing.catalogCode,
+        updates: updated,
+      }),
+    }).catch(() => {});
+
+    pushToast(`已更新《${updated.title}》的圖鑑書目！`, "success");
+    return updated;
+  };
+
+  const deleteCatalogBook = (bookId: string): boolean => {
+    const existing = state.books.find((b) => b.id === bookId);
+    if (!existing) return false;
+
+    setState((prev) => ({
+      ...prev,
+      books: prev.books.filter((b) => b.id !== bookId),
+      listings: prev.listings.filter((l) => l.bookId !== bookId),
+      collectionIds: prev.collectionIds.filter((id) => id !== bookId),
+    }));
+
+    const params = new URLSearchParams({
+      id: existing.id,
+      catalogCode: existing.catalogCode,
+    });
+    void fetch(`/api/catalog?${params.toString()}`, {
+      method: "DELETE",
+    }).catch(() => {});
+
+    pushToast(`已從圖鑑移除《${existing.title}》`, "info");
+    return true;
+  };
+
   const removeListing = (listingId: string) => {
     setState((prev) => ({
       ...prev,
@@ -767,6 +867,8 @@ export function RebookProvider({ children }: { children: React.ReactNode }) {
         submitReview,
         createListingWithBook,
         addCatalogBook,
+        updateCatalogBook,
+        deleteCatalogBook,
         removeListing,
         addWishlistItem,
         removeWishlistItem,

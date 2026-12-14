@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { BookOpen, BookPlus, GraduationCap, PlusCircle, RotateCcw, Search, X } from "lucide-react";
+import { BookOpen, BookPlus, GraduationCap, Pencil, PlusCircle, RotateCcw, Search, Trash2, X } from "lucide-react";
 import { CYCU_COLLEGES, CYCU_DEPARTMENTS } from "@/data/mockCatalog";
 import { CourseItem, INITIAL_COURSES } from "@/data/mockCourses";
 import { useRebook } from "@/context/RebookContext";
@@ -10,12 +10,12 @@ import {
   AddCatalogBookModal,
   PrefillCourseInfo,
 } from "@/components/AddCatalogBookModal";
-import { GradeLevel } from "@/types/rebook";
+import { BookCard, GradeLevel } from "@/types/rebook";
 
 const GRADES: GradeLevel[] = ["大一", "大二", "大三", "大四"];
 
 export function CourseBrowserSection() {
-  const { books, listings } = useRebook();
+  const { books, listings, deleteCatalogBook } = useRebook();
   const [collegeId, setCollegeId] = useState<string>("all");
   const [departmentId, setDepartmentId] = useState<string>("all");
   const [grade, setGrade] = useState<string>("all");
@@ -24,6 +24,8 @@ export function CourseBrowserSection() {
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [addModalPrefill, setAddModalPrefill] =
     useState<PrefillCourseInfo | null>(null);
+  const [editingBook, setEditingBook] = useState<BookCard | null>(null);
+  const [confirmDeleteBookId, setConfirmDeleteBookId] = useState<string | null>(null);
 
   const visibleDepartments = useMemo(() => {
     if (collegeId === "all") return CYCU_DEPARTMENTS;
@@ -351,23 +353,62 @@ export function CourseBrowserSection() {
                         ? Math.min(...activeListings.map((l) => l.price))
                         : null;
                     return (
-                      <Link
+                      <div
                         key={book.id}
-                        href={`/books/${book.id}`}
                         className="flex items-center justify-between gap-2 rounded-xl border border-[#DCECEF] bg-white px-3 py-2 text-xs transition hover:border-[#2B7FA3]"
                       >
-                        <div className="min-w-0">
+                        <Link
+                          href={`/books/${book.id}`}
+                          className="min-w-0 flex-1"
+                        >
                           <p className="truncate font-bold text-slate-900">{book.title}</p>
                           <p className="truncate text-[11px] text-slate-500">
                             授課：{book.instructor || "待補充"} · {book.author} · ISBN {book.isbn}
                           </p>
+                        </Link>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <span className="rounded-full bg-[#e1e9dd] px-2 py-0.5 text-[11px] font-bold text-[#4c6a47]">
+                            {activeListings.length > 0
+                              ? `${activeListings.length} 本在售 · ${minPrice === 0 ? "免費" : `NT$${minPrice}`}`
+                              : "暫無在售"}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingBook(book);
+                              setAddModalPrefill(null);
+                              setAddModalOpen(true);
+                            }}
+                            title="編輯圖鑑書目"
+                            aria-label={`編輯 ${book.title}`}
+                            className="rounded-lg border border-[#DCECEF] p-1.5 text-slate-500 hover:border-[#2B7FA3] hover:text-[#2B7FA3]"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                          {confirmDeleteBookId === book.id ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                deleteCatalogBook(book.id);
+                                setConfirmDeleteBookId(null);
+                              }}
+                              className="rounded-lg bg-rose-600 px-2 py-1 text-[10px] font-bold text-white hover:bg-rose-700"
+                            >
+                              確認刪除
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteBookId(book.id)}
+                              title="刪除課本"
+                              aria-label={`刪除 ${book.title}`}
+                              className="rounded-lg border border-rose-200 p-1.5 text-rose-500 hover:bg-rose-50 hover:text-rose-700"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
                         </div>
-                        <span className="shrink-0 rounded-full bg-[#e1e9dd] px-2 py-0.5 text-[11px] font-bold text-[#4c6a47]">
-                          {activeListings.length > 0
-                            ? `${activeListings.length} 本在售 · ${minPrice === 0 ? "免費" : `NT$${minPrice}`}`
-                            : "暫無在售"}
-                        </span>
-                      </Link>
+                      </div>
                     );
                   })}
                 </div>
@@ -420,8 +461,10 @@ export function CourseBrowserSection() {
         onClose={() => {
           setAddModalOpen(false);
           setAddModalPrefill(null);
+          setEditingBook(null);
         }}
         prefillCourse={addModalPrefill}
+        editingBook={editingBook}
       />
     </section>
   );

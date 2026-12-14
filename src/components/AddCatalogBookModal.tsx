@@ -36,7 +36,9 @@ interface AddCatalogBookModalProps {
   open: boolean;
   onClose: () => void;
   onCreated?: (book: BookCard) => void;
+  onUpdated?: (book: BookCard) => void;
   prefillCourse?: PrefillCourseInfo | null;
+  editingBook?: BookCard | null;
 }
 
 const GRADES: GradeLevel[] = ["大一", "大二", "大三", "大四"];
@@ -45,9 +47,11 @@ export function AddCatalogBookModal({
   open,
   onClose,
   onCreated,
+  onUpdated,
   prefillCourse,
+  editingBook,
 }: AddCatalogBookModalProps) {
-  const { addCatalogBook, pushToast } = useRebook();
+  const { addCatalogBook, updateCatalogBook, pushToast } = useRebook();
 
   const [isbn, setIsbn] = useState("");
   const [title, setTitle] = useState("");
@@ -64,10 +68,25 @@ export function AddCatalogBookModal({
   const [lookingUp, setLookingUp] = useState(false);
   const [scanMode, setScanMode] = useState<"input" | "barcode" | "photo">("input");
 
-  // 開啟時自動載入尚未送出的即時草稿，並套用指定課程資訊
+  // 開啟時自動載入尚未送出的即時草稿，或載入編輯書目／指定課程資訊
   useEffect(() => {
     if (!open) return;
     const timer = window.setTimeout(() => {
+      if (editingBook) {
+        setIsbn(editingBook.isbn ?? "");
+        setTitle(editingBook.title ?? "");
+        setAuthor(editingBook.author ?? "");
+        setPublisher(editingBook.publisher ?? "");
+        setEdition(editingBook.edition ?? "第 1 版");
+        setPublishYear(editingBook.publishYear ?? new Date().getFullYear());
+        setDepartmentId(editingBook.departmentId ?? "im");
+        setGrade(editingBook.grade ?? "大二");
+        setCourseName(editingBook.courseName ?? "");
+        setInstructor(editingBook.instructor ?? "");
+        setNewBookPrice(editingBook.newBookPrice ?? 600);
+        setCoverUrl(editingBook.coverUrl ?? "");
+        return;
+      }
       try {
         const raw = window.localStorage.getItem(DRAFT_STORAGE_KEY);
         if (raw) {
@@ -111,11 +130,11 @@ export function AddCatalogBookModal({
       }
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [open, prefillCourse]);
+  }, [open, prefillCourse, editingBook]);
 
-  // 任一欄位異動時即時寫入草稿
+  // 任一欄位異動時即時寫入草稿（僅新增模式）
   useEffect(() => {
-    if (!open) return;
+    if (!open || editingBook) return;
     try {
       window.localStorage.setItem(
         DRAFT_STORAGE_KEY,
@@ -139,6 +158,7 @@ export function AddCatalogBookModal({
     }
   }, [
     open,
+    editingBook,
     isbn,
     title,
     author,
@@ -256,6 +276,29 @@ export function AddCatalogBookModal({
       });
     }
 
+    if (editingBook) {
+      const updated = updateCatalogBook(editingBook.id, {
+        title: title.trim(),
+        author: author.trim(),
+        isbn: cleanIsbn13 || isbn.trim(),
+        publisher: publisher.trim(),
+        edition: edition.trim() || "第 1 版",
+        publishYear: Number(publishYear) || new Date().getFullYear(),
+        collegeId: dept.collegeId,
+        departmentId: dept.id,
+        grade,
+        courseName: courseName.trim(),
+        instructor: instructor.trim(),
+        coverUrl: coverUrl.trim() || undefined,
+        newBookPrice: Number(newBookPrice) || 600,
+      });
+      if (updated) {
+        onUpdated?.(updated);
+      }
+      onClose();
+      return;
+    }
+
     const created = addCatalogBook({
       title: title.trim(),
       author: author.trim(),
@@ -292,10 +335,12 @@ export function AddCatalogBookModal({
             </span>
             <div>
               <h2 className="text-lg font-extrabold text-[#243B4A]">
-                新增書籍至圖鑑
+                {editingBook ? "編輯圖鑑書目" : "新增書籍至圖鑑"}
               </h2>
               <p className="text-xs text-[#5F7785]">
-                輸入 ISBN 可自動帶入書目，或直接手動建立新教材圖鑑卡。
+                {editingBook
+                  ? "可修改書名、作者、ISBN、授課老師或重新掃描／更換封面照片。"
+                  : "輸入 ISBN 可自動帶入書目，或直接手動建立新教材圖鑑卡。"}
               </p>
             </div>
           </div>
@@ -597,7 +642,7 @@ export function AddCatalogBookModal({
               className="inline-flex items-center gap-1.5 rounded-xl bg-[#2B7FA3] px-5 py-2 text-xs font-bold text-white hover:bg-[#1e5bb8]"
             >
               <BookPlus className="h-4 w-4" />
-              確認新增至圖鑑
+              {editingBook ? "儲存修改" : "確認新增至圖鑑"}
             </button>
           </div>
         </form>
