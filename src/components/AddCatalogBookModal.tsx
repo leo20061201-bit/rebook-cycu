@@ -501,6 +501,12 @@ export function AddCatalogBookModal({
                   type="text"
                   value={isbn}
                   onChange={(e) => setIsbn(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void handleLookupIsbn();
+                    }
+                  }}
                   placeholder="例：9786269789504（或點上方掃描條碼／拍封面）"
                   className="min-w-0 flex-1 rounded-xl border border-[#DCECEF] bg-white px-3 py-2 font-mono text-sm text-slate-900 outline-none focus:border-[#2B7FA3]"
                 />

@@ -307,7 +307,7 @@ async function queryTaiwanBookstores(isbn13: string): Promise<BookLookupResponse
       const res = await fetch(url, {
         headers: TW_BROWSER_HEADERS,
         cache: "no-store",
-        signal: AbortSignal.timeout(7000),
+        signal: AbortSignal.timeout(3500),
       });
       if (!res.ok) return null;
       const html = await res.text();
@@ -513,7 +513,7 @@ async function queryGoogleSearchByIsbn(isbn13: string): Promise<BookLookupRespon
             tools: [{ googleSearch: {} }],
             generationConfig: { temperature: 0.1 },
           }),
-          signal: AbortSignal.timeout(7000),
+          signal: AbortSignal.timeout(3800),
         }
       );
       if (!res.ok) continue;
@@ -642,7 +642,8 @@ async function queryOpenLibraryByTitle(titleQuery: string): Promise<BookLookupRe
 
 async function enrichBookMetadata(
   primary: NonNullable<BookLookupResponse["book"]>,
-  fallbacks: Array<BookLookupResponse["book"] | null | undefined> = []
+  fallbacks: Array<BookLookupResponse["book"] | null | undefined> = [],
+  skipGeminiExtra = false
 ): Promise<NonNullable<BookLookupResponse["book"]>> {
   let merged = { ...primary };
   for (const fb of fallbacks) {
@@ -671,7 +672,7 @@ async function enrichBookMetadata(
       };
     }
   }
-  if ((!merged.publisher || !merged.author) && merged.isbn13) {
+  if (!skipGeminiExtra && (!merged.publisher || !merged.author) && merged.isbn13) {
     const geminiExtra = await queryGoogleSearchByIsbn(merged.isbn13);
     if (geminiExtra) {
       merged = {
@@ -985,38 +986,20 @@ export async function GET(req: NextRequest) {
         ));
 
     if (looksRomanizedChinese) {
-      const cseChinese = await queryGoogleCustomSearchByIsbn(targetIsbn13);
-      if (cseChinese && hasChinese(cseChinese.title)) {
-        const enriched = await enrichBookMetadata(cseChinese, [
-          googleBook,
-          openLibraryBook,
-          crossRefBook,
-        ]);
-        const recommended = matchCoursesByTitle(enriched.title, allCourses, 5);
-        return NextResponse.json({
-          found: true,
-          source: "google_search",
-          normalizedIsbn13: targetIsbn13,
-          normalizedIsbn10: targetIsbn10,
-          book: {
-            ...enriched,
-            isbn10: targetIsbn10 ?? undefined,
-          },
-          matchedCourses: recommended.map((c) => ({
-            ...c,
-            usageCount: 0,
-            matchReason: "keyword_match",
-          })),
-        } satisfies BookLookupResponse);
-      }
+      const [cseChinese, geminiChinese] = await Promise.all([
+        queryGoogleCustomSearchByIsbn(targetIsbn13),
+        queryGoogleSearchByIsbn(targetIsbn13),
+      ]);
+      const bestChinese =
+        (cseChinese && hasChinese(cseChinese.title) ? cseChinese : null) ??
+        (geminiChinese && hasChinese(geminiChinese.title) ? geminiChinese : null);
 
-      const geminiChinese = await queryGoogleSearchByIsbn(targetIsbn13);
-      if (geminiChinese && hasChinese(geminiChinese.title)) {
-        const enriched = await enrichBookMetadata(geminiChinese, [
-          googleBook,
-          openLibraryBook,
-          crossRefBook,
-        ]);
+      if (bestChinese) {
+        const enriched = await enrichBookMetadata(
+          bestChinese,
+          [googleBook, openLibraryBook, crossRefBook],
+          true
+        );
         const recommended = matchCoursesByTitle(enriched.title, allCourses, 5);
         return NextResponse.json({
           found: true,
