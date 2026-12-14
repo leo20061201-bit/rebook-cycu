@@ -2,16 +2,22 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertTriangle,
   ExternalLink,
   RefreshCw,
   Store,
 } from "lucide-react";
-import type { BookstorePriceItem } from "@/app/api/book-prices/route";
+import type {
+  BookstorePriceItem,
+  GoogleReferenceInfo,
+} from "@/app/api/book-prices/route";
 import { validateISBN } from "@/lib/isbnCore";
 
 interface BookstorePriceCompareProps {
   isbn?: string;
   title?: string;
+  edition?: string;
+  author?: string;
   referenceListPrice?: number;
   onLowestPriceFound?: (lowestPrice: number, storeName: string) => void;
   compact?: boolean;
@@ -20,6 +26,9 @@ interface BookstorePriceCompareProps {
 interface BookPricesResponse {
   query: string;
   isbn13: string | null;
+  expectedEdition?: string | null;
+  googleReference?: GoogleReferenceInfo | null;
+  hasEditionMismatch?: boolean;
   lowestPrice: number | null;
   lowestStoreName: string | null;
   liveCount: number;
@@ -112,6 +121,8 @@ function formatDiscountLabel(
 export function BookstorePriceCompare({
   isbn,
   title,
+  edition,
+  author,
   referenceListPrice,
   onLowestPriceFound,
   compact = false,
@@ -120,6 +131,8 @@ export function BookstorePriceCompare({
   const [loading, setLoading] = useState(false);
   const [lowestPrice, setLowestPrice] = useState<number | null>(null);
   const [lowestStoreName, setLowestStoreName] = useState<string | null>(null);
+  const [googleRef, setGoogleRef] = useState<GoogleReferenceInfo | null>(null);
+  const [hasEditionMismatch, setHasEditionMismatch] = useState(false);
   const [isStaticFallback, setIsStaticFallback] = useState(false);
 
   const onLowestRef = useRef(onLowestPriceFound);
@@ -148,6 +161,8 @@ export function BookstorePriceCompare({
       const params = new URLSearchParams();
       if (isbn?.trim()) params.set("isbn", isbn.trim());
       if (title?.trim()) params.set("title", title.trim());
+      if (edition?.trim()) params.set("edition", edition.trim());
+      if (author?.trim()) params.set("author", author.trim());
 
       const res = await fetch(`/api/book-prices?${params.toString()}`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -156,6 +171,8 @@ export function BookstorePriceCompare({
       setItems(data.items ?? []);
       setLowestPrice(data.lowestPrice ?? null);
       setLowestStoreName(data.lowestStoreName ?? null);
+      setGoogleRef(data.googleReference ?? null);
+      setHasEditionMismatch(Boolean(data.hasEditionMismatch));
 
       if (data.lowestPrice && data.lowestStoreName) {
         onLowestRef.current?.(data.lowestPrice, data.lowestStoreName);
@@ -165,10 +182,12 @@ export function BookstorePriceCompare({
       setItems(buildStaticFallbackItems(effectiveQuery, referenceListPrice));
       setLowestPrice(null);
       setLowestStoreName(null);
+      setGoogleRef(null);
+      setHasEditionMismatch(false);
     } finally {
       setLoading(false);
     }
-  }, [effectiveQuery, isbn, title, referenceListPrice]);
+  }, [effectiveQuery, isbn, title, edition, author, referenceListPrice]);
 
   useEffect(() => {
     if (!effectiveQuery || effectiveQuery.length < 2) return;
@@ -211,6 +230,34 @@ export function BookstorePriceCompare({
         </button>
       </div>
 
+      {!loading && googleRef && (
+        <div className="mt-2.5 rounded-xl border border-sky-200 bg-sky-50/80 px-3 py-2 text-[11px] text-sky-900">
+          <span className="font-extrabold">Google 書目核對：</span>
+          <span className="font-semibold">{googleRef.title}</span>
+          {googleRef.publisher && ` · ${googleRef.publisher}`}
+          {googleRef.publishedDate && `（${googleRef.publishedDate}）`}
+          {googleRef.editionLabel && (
+            <span className="ml-1.5 rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-sky-800">
+              {googleRef.editionLabel}
+            </span>
+          )}
+          {googleRef.listPriceTwd && (
+            <span className="ml-1.5 font-bold text-sky-800">
+              · Google 參考定價 NT$ {googleRef.listPriceTwd}
+            </span>
+          )}
+        </div>
+      )}
+
+      {!loading && hasEditionMismatch && (
+        <div className="mt-2 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+          <span>
+            部分書店抓到的書名或版次與目前填寫的版本不一致，已自動排除於最低價基準之外，點擊前請再核對商品頁版次。
+          </span>
+        </div>
+      )}
+
       {loading ? (
         <div className={`mt-3 grid gap-2 ${compact ? "sm:grid-cols-2" : "sm:grid-cols-2 lg:grid-cols-3"}`}>
           {Array.from({ length: 6 }).map((_, idx) => (
@@ -241,6 +288,8 @@ export function BookstorePriceCompare({
                 className={`group flex flex-col justify-between rounded-xl border p-3 transition ${
                   store.isLowest
                     ? "border-emerald-400 bg-emerald-50/90 shadow-sm ring-1 ring-emerald-300"
+                    : store.editionMatch === "possible_mismatch"
+                    ? "border-amber-300 bg-amber-50/60 hover:border-amber-400"
                     : "border-[#DCECEF] bg-white hover:border-[#2B7FA3]"
                 }`}
               >
@@ -255,10 +304,26 @@ export function BookstorePriceCompare({
                           🏆 全網最低價
                         </span>
                       )}
+                      {store.matchedEdition && (
+                        <span
+                          className={`inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                            store.editionMatch === "possible_mismatch"
+                              ? "bg-amber-200 text-amber-900"
+                              : "bg-sky-100 text-sky-800"
+                          }`}
+                        >
+                          {store.matchedEdition}
+                        </span>
+                      )}
                     </div>
-                    <p className="mt-0.5 text-[10px] text-slate-500">
-                      {store.subtitle}
+                    <p className="mt-0.5 truncate text-[10px] text-slate-500">
+                      {store.matchedTitle || store.subtitle}
                     </p>
+                    {store.mismatchReason && (
+                      <p className="mt-0.5 text-[10px] font-semibold text-amber-800">
+                        ⚠️ {store.mismatchReason}
+                      </p>
+                    )}
                   </div>
 
                   <ExternalLink className="h-3.5 w-3.5 shrink-0 text-slate-400 transition group-hover:text-[#2B7FA3]" />

@@ -336,6 +336,8 @@ export default function BookDetailPage() {
           <BookstorePriceCompare
             isbn={cleanIsbn13 ?? undefined}
             title={book.title}
+            edition={book.edition}
+            author={book.author}
             referenceListPrice={book.newBookPrice}
             compact
           />

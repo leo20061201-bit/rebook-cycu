@@ -1147,6 +1147,8 @@ function SellPageWizard({
           <BookstorePriceCompare
             isbn={isbn}
             title={title}
+            edition={edition}
+            author={author}
             referenceListPrice={newBookPrice}
             onLowestPriceFound={handleLowestPriceFound}
           />
@@ -1293,6 +1295,8 @@ function SellPageWizard({
           <BookstorePriceCompare
             isbn={isbn}
             title={title}
+            edition={edition}
+            author={author}
             referenceListPrice={newBookPrice}
             onLowestPriceFound={handleLowestPriceFound}
             compact
