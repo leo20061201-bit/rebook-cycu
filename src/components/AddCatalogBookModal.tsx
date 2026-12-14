@@ -58,12 +58,14 @@ export function AddCatalogBookModal({
   const [author, setAuthor] = useState("");
   const [publisher, setPublisher] = useState("");
   const [edition, setEdition] = useState("第 1 版");
-  const [publishYear, setPublishYear] = useState<number>(new Date().getFullYear());
+  const [publishYear, setPublishYear] = useState<string>(
+    String(new Date().getFullYear())
+  );
   const [departmentId, setDepartmentId] = useState<string>("im");
   const [grade, setGrade] = useState<GradeLevel>("大二");
   const [courseName, setCourseName] = useState("");
   const [instructor, setInstructor] = useState("");
-  const [newBookPrice, setNewBookPrice] = useState<number>(600);
+  const [newBookPrice, setNewBookPrice] = useState<string>("600");
   const [coverUrl, setCoverUrl] = useState("");
   const [lookingUp, setLookingUp] = useState(false);
   const [scanMode, setScanMode] = useState<"input" | "barcode" | "photo">("input");
@@ -78,12 +80,12 @@ export function AddCatalogBookModal({
         setAuthor(editingBook.author ?? "");
         setPublisher(editingBook.publisher ?? "");
         setEdition(editingBook.edition ?? "第 1 版");
-        setPublishYear(editingBook.publishYear ?? new Date().getFullYear());
+        setPublishYear(String(editingBook.publishYear ?? new Date().getFullYear()));
         setDepartmentId(editingBook.departmentId ?? "im");
         setGrade(editingBook.grade ?? "大二");
         setCourseName(editingBook.courseName ?? "");
         setInstructor(editingBook.instructor ?? "");
-        setNewBookPrice(editingBook.newBookPrice ?? 600);
+        setNewBookPrice(String(editingBook.newBookPrice ?? 600));
         setCoverUrl(editingBook.coverUrl ?? "");
         return;
       }
@@ -96,12 +98,12 @@ export function AddCatalogBookModal({
             author: string;
             publisher: string;
             edition: string;
-            publishYear: number;
+            publishYear: number | string;
             departmentId: string;
             grade: GradeLevel;
             courseName: string;
             instructor: string;
-            newBookPrice: number;
+            newBookPrice: number | string;
             coverUrl: string;
           }>;
           if (draft.isbn) setIsbn(draft.isbn);
@@ -109,12 +111,12 @@ export function AddCatalogBookModal({
           if (draft.author) setAuthor(draft.author);
           if (draft.publisher) setPublisher(draft.publisher);
           if (draft.edition) setEdition(draft.edition);
-          if (draft.publishYear) setPublishYear(draft.publishYear);
+          if (draft.publishYear) setPublishYear(String(draft.publishYear));
           if (draft.departmentId) setDepartmentId(draft.departmentId);
           if (draft.grade) setGrade(draft.grade);
           if (draft.courseName) setCourseName(draft.courseName);
           if (draft.instructor) setInstructor(draft.instructor);
-          if (draft.newBookPrice) setNewBookPrice(draft.newBookPrice);
+          if (draft.newBookPrice) setNewBookPrice(String(draft.newBookPrice));
           if (draft.coverUrl) setCoverUrl(draft.coverUrl);
         }
       } catch {
@@ -184,17 +186,49 @@ export function AddCatalogBookModal({
     }
     setLookingUp(true);
     try {
-      const res = await fetch(
-        `/api/books/lookup?isbn=${encodeURIComponent(check.isbn13)}`
-      );
-      const data = (await res.json()) as BookLookupResponse;
-      if (data.found && data.book) {
+      const [lookupRes, pricesRes] = await Promise.allSettled([
+        fetch(`/api/books/lookup?isbn=${encodeURIComponent(check.isbn13)}`),
+        fetch(`/api/book-prices?isbn=${encodeURIComponent(check.isbn13)}`),
+      ]);
+
+      const data =
+        lookupRes.status === "fulfilled" && lookupRes.value.ok
+          ? ((await lookupRes.value.json()) as BookLookupResponse)
+          : null;
+
+      const priceData =
+        pricesRes.status === "fulfilled" && pricesRes.value.ok
+          ? ((await pricesRes.value.json()) as {
+              lowestPrice?: number | null;
+              googleReference?: { listPriceTwd?: number | null } | null;
+              items?: Array<{
+                price?: number | null;
+                listPrice?: number | null;
+                editionMatch?: string;
+              }>;
+            })
+          : null;
+
+      const detectedListPrice =
+        priceData?.items?.find(
+          (i) => i.listPrice && i.editionMatch !== "possible_mismatch"
+        )?.listPrice ??
+        priceData?.googleReference?.listPriceTwd ??
+        priceData?.lowestPrice ??
+        null;
+
+      if (data?.found && data.book) {
         setIsbn(data.book.isbn13 || check.isbn13);
         setTitle(data.book.title);
-        if (data.book.author) setAuthor(data.book.author);
-        if (data.book.publisher) setPublisher(data.book.publisher);
+        setAuthor(data.book.author || "");
+        setPublisher(data.book.publisher || "");
         if (data.book.edition) setEdition(data.book.edition);
-        if (data.book.publishYear) setPublishYear(data.book.publishYear);
+        if (data.book.publishYear) {
+          setPublishYear(String(data.book.publishYear));
+        }
+        if (detectedListPrice && detectedListPrice >= 50) {
+          setNewBookPrice(String(detectedListPrice));
+        }
         if (data.book.coverUrl) setCoverUrl(data.book.coverUrl);
         else if (fallbackPhoto) setCoverUrl(fallbackPhoto);
         if (data.matchedCourses.length > 0) {
@@ -203,9 +237,12 @@ export function AddCatalogBookModal({
           setCourseName(top.courseName);
           if (top.professor) setInstructor(top.professor);
         }
-        pushToast("已自動帶入書目資訊，可微調後儲存！", "success");
+        pushToast("已自動帶入書目與參考價格，可微調後儲存！", "success");
       } else {
         setIsbn(check.isbn13);
+        if (detectedListPrice && detectedListPrice >= 50) {
+          setNewBookPrice(String(detectedListPrice));
+        }
         if (fallbackPhoto) setCoverUrl((prev) => prev || fallbackPhoto);
         pushToast("外部資料庫查無此 ISBN，請直接手動填寫書目。", "info");
       }
@@ -222,7 +259,7 @@ export function AddCatalogBookModal({
     if (candidate.author) setAuthor(candidate.author);
     if (candidate.publisher) setPublisher(candidate.publisher);
     if (candidate.edition) setEdition(candidate.edition);
-    if (candidate.publishYear) setPublishYear(candidate.publishYear);
+    if (candidate.publishYear) setPublishYear(String(candidate.publishYear));
     if (candidate.isbn13) {
       setIsbn(candidate.isbn13);
       void handleLookupIsbn(candidate.isbn13, candidate.coverUrl || photoDataUrl);
@@ -583,9 +620,16 @@ export function AddCatalogBookModal({
                   出版年份
                 </label>
                 <input
-                  type="number"
+                  type="text"
+                  inputMode="numeric"
                   value={publishYear}
-                  onChange={(e) => setPublishYear(Number(e.target.value))}
+                  onChange={(e) => {
+                    const digits = e.target.value
+                      .replace(/[^0-9]/g, "")
+                      .replace(/^0+(?=\d)/, "");
+                    setPublishYear(digits.slice(0, 4));
+                  }}
+                  placeholder="2024"
                   className="w-full rounded-xl border border-[#DCECEF] bg-[#F7FBFC] px-3 py-2 text-sm text-slate-900 outline-none focus:border-[#2B7FA3]"
                 />
               </div>
@@ -594,10 +638,16 @@ export function AddCatalogBookModal({
                   參考新書價
                 </label>
                 <input
-                  type="number"
-                  min={50}
+                  type="text"
+                  inputMode="numeric"
                   value={newBookPrice}
-                  onChange={(e) => setNewBookPrice(Number(e.target.value))}
+                  onChange={(e) => {
+                    const digits = e.target.value
+                      .replace(/[^0-9]/g, "")
+                      .replace(/^0+(?=\d)/, "");
+                    setNewBookPrice(digits.slice(0, 5));
+                  }}
+                  placeholder="例如：650"
                   className="w-full rounded-xl border border-[#DCECEF] bg-[#F7FBFC] px-3 py-2 text-sm text-slate-900 outline-none focus:border-[#2B7FA3]"
                 />
               </div>

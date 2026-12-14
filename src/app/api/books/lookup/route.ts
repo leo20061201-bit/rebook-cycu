@@ -678,6 +678,21 @@ async function enrichBookMetadata(
       };
     }
   }
+  if ((!merged.publisher || !merged.author) && merged.isbn13) {
+    const geminiExtra = await queryGoogleSearchByIsbn(merged.isbn13);
+    if (geminiExtra) {
+      merged = {
+        ...merged,
+        author: merged.author || geminiExtra.author,
+        publisher: merged.publisher || geminiExtra.publisher,
+        edition:
+          merged.edition === "第 1 版" && geminiExtra.edition
+            ? geminiExtra.edition
+            : merged.edition,
+        publishYear: geminiExtra.publishYear || merged.publishYear,
+      };
+    }
+  }
   return merged;
 }
 
