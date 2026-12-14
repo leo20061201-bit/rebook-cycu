@@ -118,6 +118,7 @@ export function CourseBrowserSection() {
           <button
             type="button"
             onClick={() => {
+              setEditingBook(null);
               setAddModalPrefill(null);
               setAddModalOpen(true);
             }}
@@ -279,11 +280,11 @@ export function CourseBrowserSection() {
       {/* Course Detail Modal */}
       {activeCourse && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/55 p-0 backdrop-blur-xs sm:items-center sm:p-4"
           onClick={() => setActiveCourse(null)}
         >
           <div
-            className="w-full max-w-lg rounded-3xl border border-[#DCECEF] bg-[#F7FBFC] p-6 shadow-2xl"
+            className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl border border-[#DCECEF] bg-[#F7FBFC] p-5 pb-8 shadow-2xl sm:rounded-3xl sm:p-6"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3">
@@ -355,11 +356,11 @@ export function CourseBrowserSection() {
                     return (
                       <div
                         key={book.id}
-                        className="flex items-center justify-between gap-2 rounded-xl border border-[#DCECEF] bg-white px-3 py-2 text-xs transition hover:border-[#2B7FA3]"
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#DCECEF] bg-white px-3 py-2 text-xs transition hover:border-[#2B7FA3] sm:flex-nowrap"
                       >
                         <Link
                           href={`/books/${book.id}`}
-                          className="min-w-0 flex-1"
+                          className="min-w-[180px] flex-1"
                         >
                           <p className="truncate font-bold text-slate-900">{book.title}</p>
                           <p className="truncate text-[11px] text-slate-500">
@@ -423,6 +424,8 @@ export function CourseBrowserSection() {
               <button
                 type="button"
                 onClick={() => {
+                  setEditingBook(null);
+                  setConfirmDeleteBookId(null);
                   setAddModalPrefill({
                     id: activeCourse.id,
                     departmentId: activeCourse.departmentId,

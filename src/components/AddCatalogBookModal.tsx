@@ -76,6 +76,7 @@ export function AddCatalogBookModal({
     if (!open) return;
     const timer = window.setTimeout(() => {
       if (editingBook) {
+        setScanMode("input");
         setIsbn(editingBook.isbn ?? "");
         setTitle(editingBook.title ?? "");
         setAuthor(editingBook.author ?? "");
@@ -90,6 +91,22 @@ export function AddCatalogBookModal({
         setCoverUrl(editingBook.coverUrl ?? "");
         return;
       }
+
+      // 每次以「新增模式」開啟時，先清空上一本書的殘留狀態
+      setScanMode("input");
+      setIsbn("");
+      setTitle("");
+      setAuthor("");
+      setPublisher("");
+      setEdition("第 1 版");
+      setPublishYear(String(new Date().getFullYear()));
+      setDepartmentId(prefillCourse?.departmentId ?? "im");
+      setGrade(prefillCourse?.grade ?? "大二");
+      setCourseName(prefillCourse?.courseName ?? "");
+      setInstructor(prefillCourse?.instructor ?? "");
+      setNewBookPrice("600");
+      setCoverUrl("");
+
       try {
         const raw = window.localStorage.getItem(DRAFT_STORAGE_KEY);
         if (raw) {
@@ -107,29 +124,29 @@ export function AddCatalogBookModal({
             newBookPrice: number | string;
             coverUrl: string;
           }>;
-          if (draft.isbn) setIsbn(draft.isbn);
-          if (draft.title) setTitle(draft.title);
-          if (draft.author) setAuthor(draft.author);
-          if (draft.publisher) setPublisher(draft.publisher);
-          if (draft.edition) setEdition(draft.edition);
-          if (draft.publishYear) setPublishYear(String(draft.publishYear));
-          if (draft.departmentId) setDepartmentId(draft.departmentId);
-          if (draft.grade) setGrade(draft.grade);
-          if (draft.courseName) setCourseName(draft.courseName);
-          if (draft.instructor) setInstructor(draft.instructor);
-          if (draft.newBookPrice) setNewBookPrice(String(draft.newBookPrice));
-          if (draft.coverUrl) setCoverUrl(draft.coverUrl);
+          const sameCourseDraft =
+            !prefillCourse ||
+            !draft.courseName ||
+            draft.courseName === prefillCourse.courseName;
+          if (sameCourseDraft) {
+            if (draft.isbn) setIsbn(draft.isbn);
+            if (draft.title) setTitle(draft.title);
+            if (draft.author) setAuthor(draft.author);
+            if (draft.publisher) setPublisher(draft.publisher);
+            if (draft.edition) setEdition(draft.edition);
+            if (draft.publishYear) setPublishYear(String(draft.publishYear));
+            if (draft.departmentId && !prefillCourse) {
+              setDepartmentId(draft.departmentId);
+            }
+            if (draft.grade && !prefillCourse) setGrade(draft.grade);
+            if (draft.courseName && !prefillCourse) setCourseName(draft.courseName);
+            if (draft.instructor) setInstructor(draft.instructor);
+            if (draft.newBookPrice) setNewBookPrice(String(draft.newBookPrice));
+            if (draft.coverUrl) setCoverUrl(draft.coverUrl);
+          }
         }
       } catch {
         // ignore draft read errors
-      }
-      if (prefillCourse) {
-        setDepartmentId(prefillCourse.departmentId);
-        setGrade(prefillCourse.grade);
-        setCourseName(prefillCourse.courseName);
-        if (prefillCourse.instructor) {
-          setInstructor(prefillCourse.instructor);
-        }
       }
     }, 0);
     return () => window.clearTimeout(timer);
@@ -366,8 +383,8 @@ export function AddCatalogBookModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
-      <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-3xl border border-[#DCECEF] bg-white p-5 shadow-xl sm:p-6">
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 p-0 backdrop-blur-xs sm:items-center sm:p-4">
+      <div className="max-h-[92dvh] w-full max-w-2xl overflow-y-auto rounded-t-3xl border border-[#DCECEF] bg-white p-4 pb-8 shadow-xl sm:rounded-3xl sm:p-6">
         <div className="flex items-center justify-between gap-3 border-b border-[#DCECEF] pb-3.5">
           <div className="flex items-center gap-2">
             <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#E8F5F8] text-[#2B7FA3]">
@@ -606,7 +623,7 @@ export function AddCatalogBookModal({
               />
             </div>
 
-            <div className="grid grid-cols-3 gap-2 sm:col-span-2">
+            <div className="grid grid-cols-1 gap-2 sm:col-span-2 sm:grid-cols-3">
               <div>
                 <label className="mb-1 block text-xs font-bold text-slate-700">
                   版次
