@@ -337,10 +337,18 @@ export function RebookProvider({ children }: { children: React.ReactNode }) {
                 const localOnlyBooks = prev.books.filter(
                   (b) => b.id.startsWith("book-custom-") && !isInRemote(b)
                 );
+                const remoteListings = data.listings ?? [];
+                const remoteListingIds = new Set(remoteListings.map((l) => l.id));
+                const localOnlyListings = prev.listings.filter(
+                  (l) => !remoteListingIds.has(l.id)
+                );
                 return {
                   ...prev,
                   books: [...localOnlyBooks, ...remoteBooks],
-                  listings: data.listings ?? prev.listings,
+                  listings:
+                    remoteListings.length > 0
+                      ? [...localOnlyListings, ...remoteListings]
+                      : prev.listings,
                 };
               });
             }

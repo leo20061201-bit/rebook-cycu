@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
@@ -183,6 +183,109 @@ function SellPageWizard({
     matchedWishCount: number;
     courseCount: number;
   } | null>(null);
+
+  const SELL_DRAFT_STORAGE_KEY = "rebook-sell-draft-v1";
+
+  // 載入「我要上架」即時暫存草稿（無指定預填書目／課程時）
+  useEffect(() => {
+    if (prefilledBook || initialCourse) return;
+    const timer = window.setTimeout(() => {
+      try {
+        const raw = window.localStorage.getItem(SELL_DRAFT_STORAGE_KEY);
+        if (!raw) return;
+        const draft = JSON.parse(raw) as Partial<{
+          title: string;
+          author: string;
+          isbn: string;
+          publisher: string;
+          edition: string;
+          publishYear: number;
+          coverUrl: string;
+          newBookPrice: number;
+          departmentId: string;
+          grade: GradeLevel;
+          courseName: string;
+          instructor: string;
+          mode: ListingMode;
+          price: number;
+          condition: BookCondition;
+          notesLevel: NotesLevel;
+          note: string;
+        }>;
+        if (draft.title) setTitle(draft.title);
+        if (draft.author) setAuthor(draft.author);
+        if (draft.isbn) setIsbn(draft.isbn);
+        if (draft.publisher) setPublisher(draft.publisher);
+        if (draft.edition) setEdition(draft.edition);
+        if (draft.publishYear) setPublishYear(draft.publishYear);
+        if (draft.coverUrl) setCoverUrl(draft.coverUrl);
+        if (draft.newBookPrice) setNewBookPrice(draft.newBookPrice);
+        if (draft.departmentId) setDepartmentId(draft.departmentId);
+        if (draft.grade) setGrade(draft.grade);
+        if (draft.courseName) setCourseName(draft.courseName);
+        if (draft.instructor) setInstructor(draft.instructor);
+        if (draft.mode) setMode(draft.mode);
+        if (typeof draft.price === "number") setPrice(draft.price);
+        if (draft.condition) setCondition(draft.condition);
+        if (draft.notesLevel) setNotesLevel(draft.notesLevel);
+        if (draft.note) setNote(draft.note);
+      } catch {
+        // ignore draft read errors
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [prefilledBook, initialCourse]);
+
+  // 任一欄位異動時即時暫存草稿（避免重新整理遺失）
+  useEffect(() => {
+    if (step === 4) return;
+    if (!title && !isbn && !author && !courseName) return;
+    try {
+      window.localStorage.setItem(
+        SELL_DRAFT_STORAGE_KEY,
+        JSON.stringify({
+          title,
+          author,
+          isbn,
+          publisher,
+          edition,
+          publishYear,
+          coverUrl: coverUrl?.startsWith("data:") ? undefined : coverUrl,
+          newBookPrice,
+          departmentId,
+          grade,
+          courseName,
+          instructor,
+          mode,
+          price,
+          condition,
+          notesLevel,
+          note,
+        })
+      );
+    } catch {
+      // ignore draft quota errors
+    }
+  }, [
+    step,
+    title,
+    author,
+    isbn,
+    publisher,
+    edition,
+    publishYear,
+    coverUrl,
+    newBookPrice,
+    departmentId,
+    grade,
+    courseName,
+    instructor,
+    mode,
+    price,
+    condition,
+    notesLevel,
+    note,
+  ]);
 
   // 若尚無推薦課程，依目前書名動態做關鍵字推薦（衍生值，不寫回 state）
   const effectiveRecommendedCourses = useMemo<
@@ -636,8 +739,8 @@ function SellPageWizard({
         courseName.trim() || primaryCourse?.courseName || "通用教材／未指定課程";
       const resolvedGrade = primaryCourse?.grade ?? grade;
 
-      // 1. 呼叫後端上架 API（若設定 Supabase 則執行正規化 Upsert 與關聯寫入）
-      await fetch("/api/listings", {
+      // 1. 呼叫後端上架 API（寫入 Supabase books 與 listings）
+      const apiRes = await fetch("/api/listings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -647,16 +750,38 @@ function SellPageWizard({
           edition: edition.trim(),
           publishYear: Number(publishYear) || new Date().getFullYear(),
           isbn: isbn.trim(),
-          coverUrl,
+          coverUrl: coverUrl || listingPhotos[0],
+          departmentId: resolvedDeptId,
+          grade: resolvedGrade,
+          courseName: resolvedCourseName,
+          instructor: instructor.trim() || "待確認教師",
+          newBookPrice: Number(newBookPrice) || 600,
           courseIds: selectedCourseIds,
           price: mode === "免費捐贈" ? 0 : Number(price) || 0,
+          mode,
           condition,
           notesLevel,
           description: note.trim(),
           images: listingPhotos,
+          meetupLocations,
           meetupLocation: meetupLocations.join("、"),
+          meetupTimeSlots,
         }),
       }).catch(() => null);
+
+      if (apiRes) {
+        const apiData = (await apiRes.json().catch(() => null)) as {
+          error?: string;
+          persistedToSupabase?: boolean;
+          bookPersisted?: boolean;
+        } | null;
+        if (!apiRes.ok || (apiData?.error && !apiData?.bookPersisted)) {
+          pushToast(
+            `雲端存檔提醒：${apiData?.error ?? "連線異常"}（已先保存於本機）`,
+            "warning"
+          );
+        }
+      }
 
       // 2. 同步更新本地 RebookContext（確保圖鑑與 /courses 即時呈現）
       const res = createListingWithBook({
@@ -688,6 +813,12 @@ function SellPageWizard({
         isDemoAiRecognized: lookupSource !== null && lookupSource !== "not_found",
       });
 
+      try {
+        window.localStorage.removeItem(SELL_DRAFT_STORAGE_KEY);
+      } catch {
+        // ignore
+      }
+
       setPublishedInfo({
         bookId: res.book.id,
         bookTitle: res.book.title,
@@ -701,6 +832,11 @@ function SellPageWizard({
   };
 
   const resetForNextBook = () => {
+    try {
+      window.localStorage.removeItem(SELL_DRAFT_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
     setStep(1);
     setScanTab("camera");
     setIsbnQuery("");
