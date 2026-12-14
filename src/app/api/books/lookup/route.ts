@@ -502,7 +502,8 @@ async function queryGoogleSearchByIsbn(isbn13: string): Promise<BookLookupRespon
   if (rawKeys.length === 0) return null;
 
   const prompt = [
-    `請使用 Google 搜尋查詢 ISBN-13「${isbn13}」對應的真實書籍出版資訊（包含台灣大專院校原文書或中文教材）。`,
+    `請使用 Google 搜尋查詢 ISBN-13「${isbn13}」對應的真實書籍出版資訊（包含台灣大專院校原文書或繁體中文教材）。`,
+    "重要規則：若該書為中文書或台灣出版的中譯本，title、author、publisher 必須輸出完整「繁體中文」，嚴禁使用漢語拼音（例如不可寫成 cheng shi she ji yi shu）或簡體中文；若本身為英文原文書才輸出英文。",
     "若查無確定書籍，請回傳 {\"found\": false}；若查到請嚴格只回傳 JSON：",
     '{"found": true, "title": "完整書名", "author": "作者（多人以 / 分隔）", "publisher": "出版社", "edition": "版次（無則第 1 版）", "publishYear": 2024}',
   ].join("\n");
@@ -966,6 +967,67 @@ export async function GET(req: NextRequest) {
   }
 
   if (googleBook) {
+    const hasChinese = (t?: string) => Boolean(t && /[\u4e00-\u9fff]/.test(t));
+    const looksRomanizedChinese =
+      !hasChinese(googleBook.title) &&
+      (hasChinese(googleBook.author) ||
+        isTaiwanIsbn ||
+        /\b(?:cheng|shi|she|ji|yi|shu|gong|xue|jing|kuai|wei|fen|lun|dao|jichu|yuanli|yingyong)\b/i.test(
+          googleBook.title
+        ));
+
+    if (looksRomanizedChinese) {
+      const cseChinese = await queryGoogleCustomSearchByIsbn(targetIsbn13);
+      if (cseChinese && hasChinese(cseChinese.title)) {
+        const enriched = await enrichBookMetadata(cseChinese, [
+          googleBook,
+          openLibraryBook,
+          crossRefBook,
+        ]);
+        const recommended = matchCoursesByTitle(enriched.title, allCourses, 5);
+        return NextResponse.json({
+          found: true,
+          source: "google_search",
+          normalizedIsbn13: targetIsbn13,
+          normalizedIsbn10: targetIsbn10,
+          book: {
+            ...enriched,
+            isbn10: targetIsbn10 ?? undefined,
+          },
+          matchedCourses: recommended.map((c) => ({
+            ...c,
+            usageCount: 0,
+            matchReason: "keyword_match",
+          })),
+        } satisfies BookLookupResponse);
+      }
+
+      const geminiChinese = await queryGoogleSearchByIsbn(targetIsbn13);
+      if (geminiChinese && hasChinese(geminiChinese.title)) {
+        const enriched = await enrichBookMetadata(geminiChinese, [
+          googleBook,
+          openLibraryBook,
+          crossRefBook,
+        ]);
+        const recommended = matchCoursesByTitle(enriched.title, allCourses, 5);
+        return NextResponse.json({
+          found: true,
+          source: "google_search",
+          normalizedIsbn13: targetIsbn13,
+          normalizedIsbn10: targetIsbn10,
+          book: {
+            ...enriched,
+            isbn10: targetIsbn10 ?? undefined,
+          },
+          matchedCourses: recommended.map((c) => ({
+            ...c,
+            usageCount: 0,
+            matchReason: "keyword_match",
+          })),
+        } satisfies BookLookupResponse);
+      }
+    }
+
     const enriched = await enrichBookMetadata(googleBook, [openLibraryBook, crossRefBook]);
     const recommended: CourseOption[] = matchCoursesByTitle(enriched.title, allCourses, 5);
     return NextResponse.json({
